@@ -23,6 +23,26 @@ Path of files:  /Volumes/workspace/shop_demo/landing/
 
 So when you read a name in a query, you know where to click. And when you see something in the tree, you know its name.
 
+### The two catalogs that you find at the start
+When you open the page **Catalog** for the first time, there are two:
+
+| Catalog | What it is for | Who fills it |
+|---|---|---|
+| `workspace` | Your own schemas, tables, and files | You |
+| `samples` | Data to practise with. You can read it, but not change it | The simulator |
+
+**How is samples created?** At the first start, the simulator makes three small tables by itself. The rows are invented, so nobody's data is in them. The names and columns follow the samples of Databricks, so the same query works there, with other numbers.
+
+| Table | What is in it |
+|---|---|
+| `samples.nyctaxi.trips` | 6,000 taxi trips in New York: time, distance, fare, and the zip codes |
+| `samples.tpch.customer` | 300 customers of a shop |
+| `samples.tpch.orders` | 3,000 orders of these customers |
+
+**Why is it there?** You can ask a question in the first minute, before you have loaded anything. And you can't break it: if you try to change a row, you get the error that the catalog is read-only. To play with changes, copy a table into `workspace` first.
+
+In Databricks, the catalog `samples` is there from the beginning, too. Databricks provides it, and it has more tables. Other catalogs, such as `shop`, appear here when a lesson creates them.
+
 ### What can be in a schema?
 
 | Object | What it is |
@@ -63,6 +83,11 @@ Why: You need this path in every query that reads files. Copy it from here, and 
 Do: In the same tree, click `my_table`. Look at the tabs.
 Happens: You see its columns, some rows, its history, and who may use it.
 Why: A table has all of this because it is a Delta table. A volume doesn't have a history.
+## Look into samples
+Do: In the tree, open `samples`, then `nyctaxi`, and click `trips`. Click the tab **Sample data**.
+Happens: You see taxi trips. The line under the name says that the simulator made this table.
+Where: Its files are in the folder `data/warehouse/samples__nyctaxi.db`. You never have to look there.
+Why: This table is ready for your first questions. Most lessons make their own tables, and don't touch it.
 ## Find the same things with SQL
 Do: Click **SQL editor**, then **New**, and run the code below.
 ```
@@ -92,6 +117,14 @@ SELECT current_catalog(), current_schema();
 SELECT * FROM my_table;
 ```
 After `USE`, one part is enough. Now run `USE workspace.default;` and then `SELECT * FROM my_table`. You get `TABLE_OR_VIEW_NOT_FOUND`. The table is still there. You are only in another place.
+## Copy a sample table, and change it
+```sql
+CREATE OR REPLACE TABLE workspace.first_steps.my_trips AS
+SELECT * FROM samples.nyctaxi.trips LIMIT 100;
+
+UPDATE workspace.first_steps.my_trips SET fare_amount = 0;
+```
+This works, because the copy is yours. Now try the `UPDATE` with `samples.nyctaxi.trips`. You get `PERMISSION_DENIED`.
 ## Make a view, and compare
 ```sql
 CREATE OR REPLACE VIEW workspace.first_steps.my_view AS
@@ -105,6 +138,8 @@ The view is in the tree, next to the table. It stores no rows. When you read it,
 On the page **Catalog**: open `workspace`, then `shop_demo`, then `landing`. Not on the page **Workspace**.
 ## What is on the page Workspace?
 Notebooks. Code, and not data.
+## What is the catalog samples, and can you change it?
+Tables to practise with, such as taxi trips. The simulator makes them at the first start, and in Databricks they are provided. You can read them, but not change them. Copy a table into your own catalog if you want to change it.
 ## What is the path of the volume shop.bronze.landing?
 `/Volumes/shop/bronze/landing/`
 ## You get TABLE_OR_VIEW_NOT_FOUND, but the table exists. What do you check?

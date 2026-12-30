@@ -1,6 +1,28 @@
 === idea
 Come back to this page when you meet a button, and don't know what it does. The hands-on part below tries the ones that surprise people most.
 
+### The menu on the left
+Each page has one purpose. Together they follow the way of the data: it comes in, it is kept, and people use it.
+
+![The pages of the menu. Ingest data and Pipelines bring data in. The Catalog keeps it. The SQL editor and Dashboards use it. Workspace holds the code, Jobs starts it at a set time, Compute does the work, and Query history shows what has run.](/static/img/menu.svg)
+
+| Page | Go there to | What you find |
+|---|---|---|
+| **Learn** | Follow a lesson | All lessons. This page is only in the simulator |
+| **Workspace** | Write code in a notebook | Your notebooks. No data |
+| **Catalog** | Find a table or a file, and see who may read it | All data. The catalog `workspace` is yours, and `samples` is [practice data](#/learn/places) |
+| **Compute** | See the engine that does the work | One local Spark. In Databricks: clusters and SQL warehouses, which you start, stop, and pay for |
+| **SQL** | | *Ask questions, and show the answers* |
+| **SQL editor** | Ask a question in SQL | Your queries and their results |
+| **Dashboards** | Show the answer to people who don't write SQL | Charts that read your tables |
+| **Query history** | See what has run, and why something was slow or failed | The last 300 queries |
+| **Data engineering** | | *Bring data in, and let it run by itself* |
+| **Ingest data** | Upload a file | A place to drop files into a volume |
+| **Pipelines** | Say which tables you want, and let the tool find the order | Tables that load only what is new |
+| **Jobs** | Start notebooks, queries, or pipelines at a set time | Schedules and their runs |
+
+Not sure where to begin? For your own file: **Ingest data**, then **SQL editor**, then **Dashboards**. When you do it every day: **Jobs**.
+
 ### At the top, on every page
 
 | You see | What it is |

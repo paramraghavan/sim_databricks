@@ -226,9 +226,10 @@ function tree(T, on, insert) {
   const fold = (key, label, kids, force) => { const d = h("details", {open: force || openS[key], ontoggle: () => { openS[key] = d.open; sessionStorage.labTree = JSON.stringify(openS); }}, h("summary", label), kids); return d; };
   return T.map(c => fold(c.name, c.name, c.schemas.map(s => { const p = c.name + "." + s.name; return fold(p, s.name, [s.tables.map(t => link(p + "." + t.name, t.name, KIND[t.kind], `#/catalog/${p}.${t.name}`)), s.volumes.map(v => link("/Volumes/" + (p + "." + v).replaceAll(".", "/") + "/", v, "volume", `#/catalog/vol/${p}.${v}`)), !s.tables.length && !s.volumes.length && h("a", h("small", "empty"))], on && on.startsWith(p + ".")); }), c.name === "workspace" || (on && on.startsWith(c.name + "."))));
 }
+const ABOUT = {workspace: "Your own schemas, tables, and files. Most lessons put their results here. It isn't the page Workspace, which holds your notebooks.", samples: "Practice data: taxi trips, and customers with orders. The simulator made it at the first start, with invented rows, so that you can ask questions at once. You can read it, but not change it."};
 async function catalog(a, b) {
   const T = await api("catalog"), vol = a === "vol", name = vol ? b : a;
-  const right = h("div", name ? h("p.sub", "Loading…") : [h("h1", "Catalog"), h("p.sub", "Choose a table or a volume on the left. Names have three parts: catalog, schema, and table.")]);
+  const right = h("div", name ? h("p.sub", "Loading…") : [h("h1", "Catalog"), h("p.sub", "Choose a table or a volume on the left. Names have three parts: catalog, schema, and table."), table(["Catalog", "What it is"], T.map(c => [h("b", c.name), ABOUT[c.name] || "Made by a lesson, or by you."])), h("p", {style: "margin-top:12px"}, h("a", {href: "#/learn/places"}, "Read more in the lesson Find your way"))]);
   if (name) (vol ? volume(name) : tablePage(name)).then(x => right.replaceChildren(...x.flat(9).filter(Boolean))).catch(e => right.replaceChildren(h("div.err", e.message)));
   return [h("div.split", h("div.tree", tree(T, name)), right)];
 }
@@ -237,6 +238,7 @@ async function tablePage(name) {
   const lin = (rows, empty) => table(["Table", "Used by", "When"], rows.map(r => [link(r.name), `${r.kind}: ${r.entity}`, r.at]), empty);
   const kind = {MANAGED: "Managed Delta table", VIEW: "View", STREAMING_TABLE: "Streaming table", MATERIALIZED_VIEW: "Materialized view"}[t.kind] || "";
   return [head(name, kind + (d.numFiles != null ? `, ${d.numFiles} file${d.numFiles === 1 ? "" : "s"}, ${(d.sizeInBytes / 1024).toFixed(1)} KB` : ""), btn("Query it", () => { localStorage.labDraft = `SELECT *\nFROM ${name}\nLIMIT 100;`; go("sql"); })),
+    name.startsWith("samples.") && h("p.sub", "Practice data with invented rows. The simulator made this table at its first start. You can read it, but not change it."),
     tabs([["Columns", () => table(["Name", "Type", "Comment"], t.columns.map(c => [h("span", c.name, t.masks[c.name.toLowerCase()] && h("span.sub", " (masked)")), h("code", c.type), c.comment || ""]))],
       ["Sample data", () => t.sample ? result(t.sample) : h("div.err", t.sample_error)],
       t.history && ["History", () => [h("p.sub", `Read an old version with VERSION AS OF. Go back with RESTORE TABLE ${name} TO VERSION AS OF …`), result(t.history)].reduce((f, k) => (f.append(k), f), h("div"))],

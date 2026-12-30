@@ -182,8 +182,8 @@
  {
   "id": "buttons",
   "track": "Start here",
-  "title": "Every button and field, explained",
-  "goal": "Look up what a button does, and try the ones that surprise people most.",
+  "title": "The menu, and every button, explained",
+  "goal": "See what each page of the menu is for, look up any button, and try the ones that surprise people most.",
   "mins": 20,
   "ref": "2 · Databricks, part by part",
   "notebook": {
