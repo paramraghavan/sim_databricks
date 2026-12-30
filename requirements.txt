@@ -1,0 +1,5 @@
+pyspark==4.0.1
+delta-spark==4.0.0
+flask>=3.0,<4
+pandas>=2.2,<3
+pyarrow>=15

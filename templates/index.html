@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sim_bricks</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 5h20v4H2zM2 10h9v4H2zM13 10h9v4h-9zM2 15h20v4H2z' fill='%23b4472e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/codemirror.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/learn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 5h20v4H2zM2 10h9v4H2zM13 10h9v4h-9zM2 15h20v4H2z" fill="currentColor"/></svg>sim_bricks</a>
+  <span class="mock">Training mock. Not a Databricks product.</span>
+  <span class="grow"></span>
+  <span id="engine" class="engine">Starting Spark</span>
+  <label class="as">Run as <select id="user"></select></label>
+</header>
+<nav class="side" id="side" aria-label="Main"></nav>
+<main id="main" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/vendor/codemirror.js"></script>
+<script src="/static/vendor/python.js"></script>
+<script src="/static/vendor/sql.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

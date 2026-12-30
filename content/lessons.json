@@ -1,0 +1,2287 @@
+[
+ {
+  "id": "first-query",
+  "track": "Start here",
+  "title": "Ask your first question",
+  "goal": "Run the same question in SQL and in PySpark, and turn the answer into a chart.",
+  "mins": 5,
+  "notebook": {
+   "name": "first_query",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "%md\n# The five busiest pickup places\nThe same question, first in SQL and then in PySpark."
+    },
+    {
+     "source": "SELECT pickup_zip,\n       count(*)                   AS trips,\n       round(avg(fare_amount), 2) AS average_fare\nFROM samples.nyctaxi.trips\nWHERE trip_distance > 0\nGROUP BY pickup_zip\nORDER BY trips DESC\nLIMIT 5;"
+    },
+    {
+     "source": "%python\nfrom pyspark.sql import functions as F\n\ntop_pickups = (\n    spark.table(\"samples.nyctaxi.trips\")\n    .where(\"trip_distance > 0\")\n    .groupBy(\"pickup_zip\")\n    .agg(F.count(\"*\").alias(\"trips\"),\n         F.round(F.avg(\"fare_amount\"), 2).alias(\"average_fare\"))\n    .orderBy(F.desc(\"trips\"))\n    .limit(5)\n)\ndisplay(top_pickups)"
+    }
+   ]
+  },
+  "note": "The taxi trips in this lab are invented, so the numbers differ from a real workspace.",
+  "ref": "4 · First steps"
+ },
+ {
+  "id": "places",
+  "track": "Start here",
+  "title": "Find your way: catalogs, schemas, tables, and volumes",
+  "goal": "Make a schema, a volume, and a table, and find each of them on the screen.",
+  "mins": 15,
+  "checks": [
+   {
+    "label": "The volume my_files is there",
+    "sql": "SHOW VOLUMES IN workspace.first_steps",
+    "want": [
+     [
+      "first_steps",
+      "my_files"
+     ]
+    ]
+   },
+   {
+    "label": "my_table has two rows",
+    "sql": "SELECT count(*) FROM workspace.first_steps.my_table",
+    "want": [
+     [
+      2
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "places",
+   "sql": "CREATE SCHEMA IF NOT EXISTS workspace.first_steps;\n\nCREATE VOLUME IF NOT EXISTS workspace.first_steps.my_files;     -- a place for files\n\nCREATE OR REPLACE TABLE workspace.first_steps.my_table AS       -- rows and columns\nSELECT * FROM VALUES (1, 'my first row'), (2, 'my second row') AS v(id, note);\n\nSELECT * FROM workspace.first_steps.my_table;"
+  },
+  "go": "ingest",
+  "ref": "2 · Databricks, part by part, and 7 · Unity Catalog"
+ },
+ {
+  "id": "delta-versions",
+  "track": "Start here",
+  "title": "Change a price, and look at the old one",
+  "goal": "See that a Delta table keeps its earlier versions.",
+  "mins": 5,
+  "checks": [
+   {
+    "label": "The price is now 120",
+    "sql": "SELECT amount FROM workspace.shop_demo.prices",
+    "want": [
+     [
+      120
+     ]
+    ]
+   },
+   {
+    "label": "Version 0 still says 100",
+    "sql": "SELECT amount FROM workspace.shop_demo.prices VERSION AS OF 0",
+    "want": [
+     [
+      100
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "delta_versions",
+   "sql": "CREATE SCHEMA IF NOT EXISTS workspace.shop_demo;\n\nCREATE OR REPLACE TABLE workspace.shop_demo.prices AS\nSELECT 101 AS order_id, 100 AS amount;\n\nUPDATE workspace.shop_demo.prices SET amount = 120 WHERE order_id = 101;\n\nSELECT * FROM workspace.shop_demo.prices;                 -- 120: the table now\nSELECT * FROM workspace.shop_demo.prices VERSION AS OF 0; -- 100: before the change\n\nDESCRIBE HISTORY workspace.shop_demo.prices;"
+  },
+  "ref": "5 · Delta Lake"
+ },
+ {
+  "id": "medallion",
+  "track": "Start here",
+  "title": "Bronze, Silver, and Gold by hand",
+  "goal": "Follow four orders, and then two changes, through the three layers.",
+  "mins": 20,
+  "checks": [
+   {
+    "label": "Silver has order 101 at $120, and order 102 is gone",
+    "sql": "SELECT order_id, amount FROM shop.silver.orders ORDER BY order_id",
+    "want": [
+     [
+      101,
+      "120.00"
+     ],
+     [
+      103,
+      "50.00"
+     ]
+    ]
+   },
+   {
+    "label": "Gold says 1 paid order, $120",
+    "sql": "SELECT paid_orders, revenue FROM shop.gold.daily_revenue",
+    "want": [
+     [
+      1,
+      "120.00"
+     ]
+    ]
+   },
+   {
+    "label": "The bad insert saved nothing",
+    "sql": "SELECT count(*) FROM shop.silver.orders WHERE order_id IN (201, 202)",
+    "want": [
+     [
+      0
+     ]
+    ]
+   },
+   {
+    "label": "The rule is on the table",
+    "sql": "SHOW TBLPROPERTIES shop.silver.orders ('delta.constraints.amount_not_negative')",
+    "want": [
+     [
+      "delta.constraints.amount_not_negative",
+      "amount >= 0"
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "medallion_by_hand",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "%md\n# One order through the layers\nFour orders arrive. Gold must say **2 paid orders, $180**."
+    },
+    {
+     "source": "%md\n## Step 1. A place for each layer"
+    },
+    {
+     "source": "CREATE CATALOG IF NOT EXISTS shop;\nCREATE SCHEMA IF NOT EXISTS shop.bronze;\nCREATE SCHEMA IF NOT EXISTS shop.silver;\nCREATE SCHEMA IF NOT EXISTS shop.gold;"
+    },
+    {
+     "source": "%md\n## Step 2. Bronze: keep what arrived\nEverything is text, mistakes included."
+    },
+    {
+     "source": "CREATE TABLE IF NOT EXISTS shop.bronze.order_events (\n  order_id INT, customer STRING, order_date STRING,\n  amount STRING, status STRING,  -- text: keep exactly what the source sent\n  op STRING, seq BIGINT  -- what happened, and in which order\n) USING DELTA;\n\nINSERT INTO shop.bronze.order_events VALUES\n  (101, ' Ana ', '2026-03-01', '100.00', 'PAID',      'INSERT', 1),\n  (102, 'Ben',   '2026-03-01', '80.00',  'paid',      'INSERT', 2),\n  (103, 'Cy',    '2026-03-01', '50.00',  'cancelled', 'INSERT', 3),\n  (104, 'Dee',   '2026-03-01', 'abc',    'paid',      'INSERT', 4);"
+    },
+    {
+     "source": "%md\n## Step 3. Silver: one clean row for each order"
+    },
+    {
+     "source": "CREATE TABLE IF NOT EXISTS shop.silver.orders (\n  order_id INT, customer STRING, order_date DATE,\n  amount DECIMAL(10,2), status STRING, seq BIGINT\n) USING DELTA;\n\nMERGE INTO shop.silver.orders AS t\nUSING (\n  SELECT * FROM (\n    SELECT order_id, trim(customer) AS customer,\n           CAST(order_date AS DATE) AS order_date,\n           try_cast(amount AS DECIMAL(10,2)) AS amount,\n           lower(status) AS status, op, seq,\n           row_number() OVER (PARTITION BY order_id\n                              ORDER BY seq DESC) AS rn  -- 1 = newest\n    FROM shop.bronze.order_events\n    WHERE op = 'DELETE'\n       OR try_cast(amount AS DECIMAL(10,2)) IS NOT NULL  -- no bad amounts\n  ) WHERE rn = 1\n) AS s\nON t.order_id = s.order_id\nWHEN MATCHED AND s.seq > t.seq AND s.op = 'DELETE' THEN DELETE\nWHEN MATCHED AND s.seq > t.seq THEN UPDATE SET\n  customer = s.customer, order_date = s.order_date,\n  amount = s.amount, status = s.status, seq = s.seq\nWHEN NOT MATCHED AND s.op <> 'DELETE' THEN INSERT\n  (order_id, customer, order_date, amount, status, seq)\n  VALUES (s.order_id, s.customer, s.order_date, s.amount, s.status, s.seq);"
+    },
+    {
+     "source": "SELECT * FROM shop.silver.orders ORDER BY order_id;"
+    },
+    {
+     "source": "%md\nOrder 104 is missing, because `abc` isn't an amount. Don't let such rows disappear quietly:"
+    },
+    {
+     "source": "SELECT order_id, amount AS bad_amount\nFROM shop.bronze.order_events\nWHERE op <> 'DELETE' AND try_cast(amount AS DECIMAL(10,2)) IS NULL;"
+    },
+    {
+     "source": "%md\n## Step 4. Gold: answer the question"
+    },
+    {
+     "source": "CREATE OR REPLACE TABLE shop.gold.daily_revenue USING DELTA AS\nSELECT order_date,\n       count(*)    AS paid_orders,\n       sum(amount) AS revenue\nFROM shop.silver.orders\nWHERE status = 'paid'\nGROUP BY order_date;\n\nSELECT * FROM shop.gold.daily_revenue;"
+    },
+    {
+     "source": "%md\n## Then the source changes\nThe price of order 101 is corrected, and order 102 is deleted."
+    },
+    {
+     "source": "INSERT INTO shop.bronze.order_events VALUES\n  (101, ' Ana ', '2026-03-01', '120.00', 'PAID', 'UPDATE', 5),  -- price corrected\n  (102, NULL,    NULL,         NULL,     NULL,   'DELETE', 6);  -- order removed"
+    },
+    {
+     "source": "%md\nSilver and Gold again. The code is the same as before."
+    },
+    {
+     "source": "CREATE TABLE IF NOT EXISTS shop.silver.orders (\n  order_id INT, customer STRING, order_date DATE,\n  amount DECIMAL(10,2), status STRING, seq BIGINT\n) USING DELTA;\n\nMERGE INTO shop.silver.orders AS t\nUSING (\n  SELECT * FROM (\n    SELECT order_id, trim(customer) AS customer,\n           CAST(order_date AS DATE) AS order_date,\n           try_cast(amount AS DECIMAL(10,2)) AS amount,\n           lower(status) AS status, op, seq,\n           row_number() OVER (PARTITION BY order_id\n                              ORDER BY seq DESC) AS rn  -- 1 = newest\n    FROM shop.bronze.order_events\n    WHERE op = 'DELETE'\n       OR try_cast(amount AS DECIMAL(10,2)) IS NOT NULL  -- no bad amounts\n  ) WHERE rn = 1\n) AS s\nON t.order_id = s.order_id\nWHEN MATCHED AND s.seq > t.seq AND s.op = 'DELETE' THEN DELETE\nWHEN MATCHED AND s.seq > t.seq THEN UPDATE SET\n  customer = s.customer, order_date = s.order_date,\n  amount = s.amount, status = s.status, seq = s.seq\nWHEN NOT MATCHED AND s.op <> 'DELETE' THEN INSERT\n  (order_id, customer, order_date, amount, status, seq)\n  VALUES (s.order_id, s.customer, s.order_date, s.amount, s.status, s.seq);"
+    },
+    {
+     "source": "CREATE OR REPLACE TABLE shop.gold.daily_revenue USING DELTA AS\nSELECT order_date,\n       count(*)    AS paid_orders,\n       sum(amount) AS revenue\nFROM shop.silver.orders\nWHERE status = 'paid'\nGROUP BY order_date;\n\nSELECT * FROM shop.gold.daily_revenue;"
+    },
+    {
+     "source": "%md\n## Look back in time"
+    },
+    {
+     "source": "DESCRIBE HISTORY shop.silver.orders;\n\n-- Before the change\nSELECT order_id, amount\nFROM shop.silver.orders VERSION AS OF 1\nORDER BY order_id;\n\n-- Now\nSELECT order_id, amount\nFROM shop.silver.orders\nORDER BY order_id;"
+    },
+    {
+     "source": "%md\n## A star schema in Gold"
+    },
+    {
+     "source": "CREATE OR REPLACE TABLE shop.gold.dim_customer USING DELTA AS\nSELECT customer AS customer_key, customer AS customer_name,\n       CASE WHEN customer = 'Ana' THEN 'Boston'\n            ELSE 'Austin' END AS city  -- invented\nFROM shop.silver.orders GROUP BY customer;\n\nCREATE OR REPLACE TABLE shop.gold.fact_orders USING DELTA AS\nSELECT order_id, order_date, customer AS customer_key, amount, status\nFROM shop.silver.orders;\n\nSELECT d.city, sum(f.amount) AS revenue\nFROM shop.gold.fact_orders f\nJOIN shop.gold.dim_customer d USING (customer_key)\nWHERE f.status = 'paid'\nGROUP BY d.city;"
+    },
+    {
+     "source": "%md\n## Break a rule on purpose\nOne of these two rows has a negative amount. **This cell fails, and it should.**"
+    },
+    {
+     "source": "ALTER TABLE shop.silver.orders\n  ADD CONSTRAINT amount_not_negative CHECK (amount >= 0);  -- the rule\n\nINSERT INTO shop.silver.orders VALUES\n  (201, 'Eva', DATE'2026-03-02',  40.00, 'paid', 7),  -- a good row\n  (202, 'Fay', DATE'2026-03-02', -40.00, 'paid', 8);  -- breaks the rule\n\nSELECT count(*) AS orders_from_this_insert\nFROM shop.silver.orders\nWHERE order_id IN (201, 202);"
+    }
+   ]
+  },
+  "ref": "6 · Medallion architecture"
+ },
+ {
+  "id": "lakehouse",
+  "track": "How Databricks works",
+  "title": "Why a lakehouse: files, tables, and a log",
+  "goal": "See what plain files can't do, and what Delta adds.",
+  "mins": 20,
+  "ref": "1 · Why a lakehouse",
+  "notebook": {
+   "name": "lakehouse",
+   "language": "python",
+   "cells": [
+    {
+     "source": "import uuid\nspark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.lake_lab\")\nfor name, kind in [(\"orders_files\", \"PARQUET\"), (\"orders_delta\", \"DELTA\")]:\n    spark.sql(f\"DROP TABLE IF EXISTS workspace.lake_lab.{name}\")\n    spark.sql(f\"CREATE TABLE workspace.lake_lab.{name} (order_id INT, amount INT) USING {kind}\")\n    spark.sql(f\"INSERT INTO workspace.lake_lab.{name} VALUES (101, 100), (102, 80)\")\ndisplay(spark.table(\"workspace.lake_lab.orders_files\").orderBy(\"order_id\"))"
+    },
+    {
+     "source": "# This fails on purpose: a folder of Parquet files can't do an UPDATE\nspark.sql(\"UPDATE workspace.lake_lab.orders_files SET amount = 120 WHERE order_id = 101\")"
+    },
+    {
+     "source": "spark.sql(\"UPDATE workspace.lake_lab.orders_delta SET amount = 120 WHERE order_id = 101\")\ndisplay(spark.table(\"workspace.lake_lab.orders_delta\").orderBy(\"order_id\"))"
+    },
+    {
+     "source": "# Play a job that stops halfway: it leaves a file behind in the folder of each table\nfor name in [\"orders_files\", \"orders_delta\"]:\n    if name == \"orders_files\":\n        folder = spark.sql(f\"DESCRIBE TABLE EXTENDED workspace.lake_lab.{name}\").where(\"col_name = 'Location'\").first()[\"data_type\"]\n    else:\n        folder = spark.sql(f\"DESCRIBE DETAIL workspace.lake_lab.{name}\").first()[\"location\"]\n    folder = folder.replace(\"file:\", \"\")\n    spark.createDataFrame([(999, 5)], \"order_id INT, amount INT\").coalesce(1).write.parquet(f\"file:{folder}/_half_{uuid.uuid4().hex[:6]}\")\n    import glob, shutil\n    for f in glob.glob(f\"{folder}/_half_*/part-*.parquet\"):\n        shutil.move(f, folder)\nspark.sql(\"REFRESH TABLE workspace.lake_lab.orders_files\")\nfor name in [\"orders_files\", \"orders_delta\"]:\n    print(name, \"->\", spark.table(f\"workspace.lake_lab.{name}\").count(), \"orders\")"
+    },
+    {
+     "source": "display(spark.sql(\"SELECT * FROM workspace.lake_lab.orders_delta VERSION AS OF 1 ORDER BY order_id\"))"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "The Delta table has the new price, and no half-finished order",
+    "sql": "SELECT order_id, amount FROM workspace.lake_lab.orders_delta ORDER BY order_id",
+    "want": [
+     [
+      101,
+      120
+     ],
+     [
+      102,
+      80
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "compute",
+  "track": "How Databricks works",
+  "title": "Compute, and what it costs",
+  "goal": "Know the parts of the platform, choose the right compute, and calculate a bill.",
+  "mins": 15,
+  "ref": "2 and 3 · The platform, and compute",
+  "go": "compute",
+  "query": {
+   "name": "compute_cost",
+   "sql": "-- A cluster uses 4 DBUs an hour, and runs from 18:00 to 8:00 without any work (made-up numbers)\nSELECT 14 * 4 AS dbu_each_night, 14 * 4 * 20 AS dbu_each_month;\n\n-- 160 equal pieces of work. How many rounds are needed?\nSELECT cores, ceil(160 / cores) AS rounds, greatest(cores - 160, 0) AS cores_with_nothing_to_do\nFROM VALUES (16), (32), (320) AS t(cores)\nORDER BY cores;\n\n-- Which queries of this lab took the most time?\nSELECT * FROM system.query.history ORDER BY total_duration_ms DESC LIMIT 10;"
+  }
+ },
+ {
+  "id": "acid",
+  "track": "How Databricks works",
+  "title": "ACID: how files become a safe table",
+  "goal": "Break a load, read the log, and let two people change the same row.",
+  "mins": 20,
+  "ref": "5 · Delta Lake",
+  "notebook": {
+   "name": "acid",
+   "language": "python",
+   "cells": [
+    {
+     "source": "spark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.acid_lab\")\nspark.sql(\"DROP TABLE IF EXISTS workspace.acid_lab.orders\")\nspark.sql(\"CREATE TABLE workspace.acid_lab.orders (order_id INT NOT NULL, amount DOUBLE)\")\nspark.sql(\"ALTER TABLE workspace.acid_lab.orders ADD CONSTRAINT amount_ok CHECK (amount >= 0)\")\nspark.sql(\"INSERT INTO workspace.acid_lab.orders VALUES (1, 100.00)\")\ndisplay(spark.table(\"workspace.acid_lab.orders\"))"
+    },
+    {
+     "source": "# The last of the three orders breaks the rule. This fails on purpose\ntry:\n    spark.sql(\"INSERT INTO workspace.acid_lab.orders VALUES (2, 50.00), (3, 60.00), (4, -40.00)\")\nfinally:\n    print(\"Orders in the table:\", spark.table(\"workspace.acid_lab.orders\").count())"
+    },
+    {
+     "source": "import glob, os\nfolder = spark.sql(\"DESCRIBE DETAIL workspace.acid_lab.orders\").first()[\"location\"].replace(\"file:\", \"\")\nlog = sorted(glob.glob(f\"{folder}/_delta_log/*.json\"))\nprint(\"The log:\", [os.path.basename(f) for f in log])\nprint(\"The last entry:\")\nprint(open(log[-1]).read())"
+    },
+    {
+     "source": "before = spark.sql(\"DESCRIBE HISTORY workspace.acid_lab.orders\").agg({\"version\": \"max\"}).first()[0]\nspark.sql(\"INSERT INTO workspace.acid_lab.orders VALUES (2, 50.00)\")\nfor v in [before, before + 1]:\n    n = spark.sql(f\"SELECT count(*) FROM workspace.acid_lab.orders VERSION AS OF {v}\").first()[0]\n    print(f\"Version {v}: {n} orders\")"
+    },
+    {
+     "source": "import re, threading\nresults = {}\ndef change(person, amount):\n    try:\n        spark.sql(f\"UPDATE workspace.acid_lab.orders SET amount = {amount} WHERE order_id = 1\")\n        results[person] = \"saved\"\n    except Exception as e:\n        results[person] = \"refused: \" + re.search(r\"Concurrent\\w+|DELTA_\\w+|$\", str(e))[0]\n\npeople = [threading.Thread(target=change, args=a) for a in [(\"Ana\", 110), (\"Ben\", 120)]]\n[p.start() for p in people]\n[p.join() for p in people]\nprint(results)\ndisplay(spark.table(\"workspace.acid_lab.orders\").orderBy(\"order_id\"))"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "Two orders, and none from the load that failed",
+    "sql": "SELECT count(*), min(amount) > 0 FROM workspace.acid_lab.orders",
+    "want": [
+     [
+      2,
+      true
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "table-kinds",
+  "track": "How Databricks works",
+  "title": "Table, view, or stored result?",
+  "goal": "Choose the right kind of table, and know what DROP TABLE removes.",
+  "mins": 15,
+  "ref": "7 and 9 · Managed or external, and which table",
+  "go": "catalog",
+  "query": {
+   "name": "table_kinds",
+   "sql": "CREATE SCHEMA IF NOT EXISTS workspace.kinds_lab;\nCREATE OR REPLACE TABLE workspace.kinds_lab.orders AS\nSELECT * FROM VALUES (1, 100), (2, 50) AS t(order_id, amount);\n\n-- A view saves the question. The second table saves the answer\nCREATE OR REPLACE VIEW workspace.kinds_lab.total_view AS\nSELECT sum(amount) AS total FROM workspace.kinds_lab.orders;\nCREATE OR REPLACE TABLE workspace.kinds_lab.total_stored AS\nSELECT sum(amount) AS total FROM workspace.kinds_lab.orders;\n\nSELECT v.total AS from_view, s.total AS stored\nFROM workspace.kinds_lab.total_view v CROSS JOIN workspace.kinds_lab.total_stored s;\n\n-- A new order arrives\nINSERT INTO workspace.kinds_lab.orders VALUES (3, 50);\nSELECT v.total AS from_view, s.total AS stored\nFROM workspace.kinds_lab.total_view v CROSS JOIN workspace.kinds_lab.total_stored s;\n\n-- Refresh the stored result\nINSERT OVERWRITE workspace.kinds_lab.total_stored\nSELECT sum(amount) FROM workspace.kinds_lab.orders;\nSELECT v.total AS from_view, s.total AS stored\nFROM workspace.kinds_lab.total_view v CROSS JOIN workspace.kinds_lab.total_stored s;"
+  },
+  "checks": [
+   {
+    "label": "View and stored result agree",
+    "sql": "SELECT (SELECT total FROM workspace.kinds_lab.total_view), (SELECT total FROM workspace.kinds_lab.total_stored)",
+    "want": [
+     [
+      200,
+      200
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "star",
+  "track": "How Databricks works",
+  "title": "A star schema in Gold",
+  "goal": "Shape tables so that one set of them answers many questions.",
+  "mins": 20,
+  "ref": "6 · Where the star schema fits",
+  "query": {
+   "name": "star_schema",
+   "sql": "CREATE SCHEMA IF NOT EXISTS workspace.star_lab;\n\n-- Dimensions: who and what. One row for each key\nCREATE OR REPLACE TABLE workspace.star_lab.dim_customer AS\nSELECT * FROM VALUES (1, 'Ana', 'Boston'), (2, 'Ben', 'Austin'), (3, 'Cy', 'Austin')\nAS t(customer_key, customer_name, city);\nCREATE OR REPLACE TABLE workspace.star_lab.dim_product AS\nSELECT * FROM VALUES (1, 'Atlas', 'books'), (2, 'Chess', 'games')\nAS t(product_key, product_name, category);\n\n-- Fact: what happened. One row is one product in one order\nCREATE OR REPLACE TABLE workspace.star_lab.fact_sales AS\nSELECT * FROM VALUES\n  (1, 1, 1, DATE'2026-03-01', 50), (1, 1, 2, DATE'2026-03-01', 70), (2, 2, 1, DATE'2026-03-01', 35),\n  (3, 1, 2, DATE'2026-03-02', 50), (4, 3, 2, DATE'2026-03-02', 50)\nAS t(order_id, customer_key, product_key, order_date, amount);\n\n-- Three questions, the same tables\nSELECT c.city, sum(f.amount) AS revenue\nFROM workspace.star_lab.fact_sales f JOIN workspace.star_lab.dim_customer c USING (customer_key)\nGROUP BY c.city ORDER BY c.city;\n\nSELECT p.category, sum(f.amount) AS revenue\nFROM workspace.star_lab.fact_sales f JOIN workspace.star_lab.dim_product p USING (product_key)\nGROUP BY p.category ORDER BY p.category;\n\nSELECT c.city, p.category, sum(f.amount) AS revenue\nFROM workspace.star_lab.fact_sales f\nJOIN workspace.star_lab.dim_customer c USING (customer_key)\nJOIN workspace.star_lab.dim_product p USING (product_key)\nGROUP BY c.city, p.category ORDER BY c.city, p.category;\n\n-- The mistake: Ana is in the customer table twice\nSELECT sum(amount) AS right_total FROM workspace.star_lab.fact_sales;\nSELECT sum(f.amount) AS wrong_total\nFROM workspace.star_lab.fact_sales f\nJOIN (SELECT * FROM workspace.star_lab.dim_customer UNION ALL SELECT 1, 'Ana', 'New York') c USING (customer_key);"
+  },
+  "checks": [
+   {
+    "label": "Boston 170, Austin 85",
+    "sql": "SELECT c.city, sum(f.amount) FROM workspace.star_lab.fact_sales f JOIN workspace.star_lab.dim_customer c USING (customer_key) GROUP BY c.city ORDER BY c.city",
+    "want": [
+     [
+      "Austin",
+      85
+     ],
+     [
+      "Boston",
+      170
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ingest",
+  "track": "How Databricks works",
+  "title": "Bring data in: files, databases, and changes",
+  "goal": "Choose the right tool, and see why deletes get lost.",
+  "mins": 25,
+  "ref": "8 · Ingestion, and use case 10",
+  "notebook": {
+   "name": "ingest",
+   "language": "python",
+   "cells": [
+    {
+     "source": "spark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.ingest_lab\")\nspark.sql(\"DROP TABLE IF EXISTS workspace.ingest_lab.source\")\nspark.sql('''CREATE TABLE workspace.ingest_lab.source (order_id INT, amount INT, updated_at TIMESTAMP)\n             TBLPROPERTIES (delta.enableChangeDataFeed = true)''')\nspark.sql('''INSERT INTO workspace.ingest_lab.source VALUES\n             (101, 100, TIMESTAMP'2026-03-01 09:00:00'), (102, 80, TIMESTAMP'2026-03-01 09:00:00')''')\n\n# The full load: copy everything, once\nspark.sql(\"CREATE OR REPLACE TABLE workspace.ingest_lab.my_copy AS SELECT * FROM workspace.ingest_lab.source\")\ndisplay(spark.table(\"workspace.ingest_lab.my_copy\").orderBy(\"order_id\"))"
+    },
+    {
+     "source": "# The next day, in the database of the shop\nspark.sql(\"UPDATE workspace.ingest_lab.source SET amount = 120, updated_at = TIMESTAMP'2026-03-02 10:00:00' WHERE order_id = 101\")\nspark.sql(\"DELETE FROM workspace.ingest_lab.source WHERE order_id = 102\")\nspark.sql(\"INSERT INTO workspace.ingest_lab.source VALUES (103, 50, TIMESTAMP'2026-03-02 11:00:00')\")\ndisplay(spark.table(\"workspace.ingest_lab.source\").orderBy(\"order_id\"))"
+    },
+    {
+     "source": "# Way 1, query-based: what is newer than the newest row that I have?\nspark.sql('''\nMERGE INTO workspace.ingest_lab.my_copy t\nUSING (SELECT * FROM workspace.ingest_lab.source\n       WHERE updated_at > (SELECT max(updated_at) FROM workspace.ingest_lab.my_copy)) s\nON t.order_id = s.order_id\nWHEN MATCHED THEN UPDATE SET *\nWHEN NOT MATCHED THEN INSERT *''')\ndisplay(spark.table(\"workspace.ingest_lab.my_copy\").orderBy(\"order_id\"))      # 102 is still here"
+    },
+    {
+     "source": "# Way 2, log-based: read what happened, one change at a time\nchanges = spark.sql(\"SELECT order_id, amount, _change_type, _commit_version FROM table_changes('workspace.ingest_lab.source', 2)\")\ndisplay(changes.orderBy(\"_commit_version\", \"_change_type\"))"
+    },
+    {
+     "source": "spark.sql('''\nMERGE INTO workspace.ingest_lab.my_copy t\nUSING (SELECT * FROM (\n         SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY _commit_version DESC) AS n\n         FROM table_changes('workspace.ingest_lab.source', 2)\n         WHERE _change_type <> 'update_preimage')\n       WHERE n = 1) s\nON t.order_id = s.order_id\nWHEN MATCHED AND s._change_type = 'delete' THEN DELETE\nWHEN MATCHED THEN UPDATE SET amount = s.amount, updated_at = s.updated_at\nWHEN NOT MATCHED AND s._change_type <> 'delete' THEN\n  INSERT (order_id, amount, updated_at) VALUES (s.order_id, s.amount, s.updated_at)''')\ndisplay(spark.table(\"workspace.ingest_lab.my_copy\").orderBy(\"order_id\"))"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "Your copy is the same as the source",
+    "sql": "SELECT order_id, amount FROM workspace.ingest_lab.my_copy ORDER BY order_id",
+    "want": [
+     [
+      101,
+      120
+     ],
+     [
+      103,
+      50
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "uc1",
+  "track": "Build a small project",
+  "title": "1 · Turn a file into a table",
+  "goal": "Somebody sends a CSV, and you want to ask questions about it.",
+  "mins": 10,
+  "checks": [
+   {
+    "label": "first_look has 5 rows",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.first_look",
+    "want": [
+     [
+      5
+     ]
+    ]
+   },
+   {
+    "label": "Three kinds of status",
+    "sql": "SELECT status, count(*) FROM workspace.shop_demo.first_look GROUP BY status ORDER BY status",
+    "want": [
+     [
+      "PAID",
+      1
+     ],
+     [
+      "cancelled",
+      2
+     ],
+     [
+      "paid",
+      2
+     ]
+    ]
+   }
+  ],
+  "query": [
+   {
+    "name": "uc1_a_make_a_place",
+    "sql": "CREATE SCHEMA IF NOT EXISTS workspace.shop_demo;\nCREATE VOLUME IF NOT EXISTS workspace.shop_demo.landing;"
+   },
+   {
+    "name": "uc1_b_look_and_save",
+    "sql": "SELECT *\nFROM read_files('/Volumes/workspace/shop_demo/landing/',\n                format => 'csv', header => true);\n\nCREATE OR REPLACE TABLE workspace.shop_demo.first_look AS\nSELECT *\nFROM read_files('/Volumes/workspace/shop_demo/landing/',\n                format => 'csv', header => true);\n\nSELECT status, count(*) AS orders\nFROM workspace.shop_demo.first_look\nGROUP BY status;"
+   }
+  ],
+  "files": [
+   {
+    "name": "orders_2026-03-01.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,100.00,paid,2026-03-01 09:00:00\n2, Ben ,2026-03-01,80.00,PAID,2026-03-01 09:05:00\n3,Cy,2026-03-01,abc,paid,2026-03-01 09:10:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n",
+    "to": "workspace.shop_demo.landing"
+   }
+  ],
+  "go": "ingest",
+  "ref": "12 · Use case 1"
+ },
+ {
+  "id": "uc2",
+  "track": "Build a small project",
+  "title": "2 · Load only the new files",
+  "goal": "Files arrive again and again. Each must be loaded once.",
+  "mins": 10,
+  "checks": [
+   {
+    "label": "Bronze has 5 rows, or 7 after the second file",
+    "sql": "SELECT count(*) IN (5, 7) FROM workspace.shop_demo.orders_bronze",
+    "want": [
+     [
+      true
+     ]
+    ]
+   },
+   {
+    "label": "No file was loaded twice",
+    "sql": "SELECT count(*) FROM (SELECT source_file, order_id, count(*) AS n FROM workspace.shop_demo.orders_bronze GROUP BY ALL) WHERE n > 1 AND order_id <> '4'",
+    "want": [
+     [
+      0
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "uc2_load_new_files",
+   "sql": "CREATE TABLE IF NOT EXISTS workspace.shop_demo.orders_bronze (\n  order_id STRING, customer STRING, order_date STRING,\n  amount STRING, status STRING, updated_at STRING,  -- text, so nothing is refused\n  source_file STRING, loaded_at TIMESTAMP  -- where and when it arrived\n);\n\nCOPY INTO workspace.shop_demo.orders_bronze\nFROM (\n  SELECT order_id, customer, order_date, amount, status, updated_at,\n         _metadata.file_path AS source_file,\n         current_timestamp() AS loaded_at\n  FROM '/Volumes/workspace/shop_demo/landing/'\n)\nFILEFORMAT = CSV\nFORMAT_OPTIONS ('header' = 'true');\n\nSELECT count(*) AS bronze_rows FROM workspace.shop_demo.orders_bronze;"
+  },
+  "ref": "12 · Use case 2",
+  "needs": {
+   "lesson": "uc1",
+   "why": "It makes the volume `landing` and puts `orders_2026-03-01.csv` in it. This lesson loads that file.",
+   "have": [
+    "/Volumes/workspace/shop_demo/landing/orders_2026-03-01.csv"
+   ]
+  }
+ },
+ {
+  "id": "uc3",
+  "track": "Build a small project",
+  "title": "3 · Clean and correct the data",
+  "goal": "Make one clean row for each order, and keep a list of what was left out.",
+  "mins": 10,
+  "checks": [
+   {
+    "label": "One row for each order",
+    "sql": "SELECT count(*) = count(DISTINCT order_id) FROM workspace.shop_demo.orders_silver",
+    "want": [
+     [
+      true
+     ]
+    ]
+   },
+   {
+    "label": "Order 3 was left out",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.orders_silver WHERE order_id = 3",
+    "want": [
+     [
+      0
+     ]
+    ]
+   },
+   {
+    "label": "Names and status are clean",
+    "sql": "SELECT customer, status FROM workspace.shop_demo.orders_silver WHERE order_id = 2",
+    "want": [
+     [
+      "Ben",
+      "paid"
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "uc3_silver",
+   "sql": "CREATE TABLE IF NOT EXISTS workspace.shop_demo.orders_silver (\n  order_id INT, customer STRING, order_date DATE,\n  amount DECIMAL(10,2), status STRING, updated_at TIMESTAMP\n);\n\nMERGE INTO workspace.shop_demo.orders_silver AS t\nUSING (\n  SELECT * FROM (\n    SELECT CAST(order_id AS INT) AS order_id, trim(customer) AS customer,\n           CAST(order_date AS DATE) AS order_date,\n           try_cast(amount AS DECIMAL(10,2)) AS amount,\n           lower(trim(status)) AS status,\n           CAST(updated_at AS TIMESTAMP) AS updated_at,\n           row_number() OVER (PARTITION BY order_id\n                              ORDER BY updated_at DESC) AS rn\n    FROM workspace.shop_demo.orders_bronze\n    WHERE try_cast(amount AS DECIMAL(10,2)) IS NOT NULL  -- no bad amounts\n  ) WHERE rn = 1  -- newest row per order\n) AS s\nON t.order_id = s.order_id\nWHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET\n  customer = s.customer, order_date = s.order_date, amount = s.amount,\n  status = s.status, updated_at = s.updated_at\nWHEN NOT MATCHED THEN INSERT\n  (order_id, customer, order_date, amount, status, updated_at)\n  VALUES (s.order_id, s.customer, s.order_date,\n          s.amount, s.status, s.updated_at);\n\nSELECT * FROM workspace.shop_demo.orders_silver ORDER BY order_id;\n\nSELECT order_id, amount AS bad_amount, source_file\nFROM workspace.shop_demo.orders_bronze\nWHERE try_cast(amount AS DECIMAL(10,2)) IS NULL;"
+  },
+  "ref": "12 · Use case 3",
+  "needs": {
+   "lesson": "uc2",
+   "why": "It fills the Bronze table that this lesson cleans.",
+   "have": [
+    "workspace.shop_demo.orders_bronze"
+   ]
+  }
+ },
+ {
+  "id": "uc4",
+  "track": "Build a small project",
+  "title": "4 · Show the result in a dashboard",
+  "goal": "People who don't write SQL need the number every day.",
+  "mins": 10,
+  "checks": [
+   {
+    "label": "Gold matches Silver",
+    "sql": "SELECT (SELECT sum(amount) FROM workspace.shop_demo.orders_silver WHERE status = 'paid') = (SELECT sum(revenue) FROM workspace.shop_demo.daily_sales)",
+    "want": [
+     [
+      true
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "uc4_gold",
+   "sql": "CREATE OR REPLACE TABLE workspace.shop_demo.daily_sales AS\nSELECT order_date, count(*) AS paid_orders, sum(amount) AS revenue\nFROM workspace.shop_demo.orders_silver\nWHERE status = 'paid'\nGROUP BY order_date;\n\nSELECT * FROM workspace.shop_demo.daily_sales;"
+  },
+  "go": "dashboards",
+  "ref": "12 · Use case 4",
+  "needs": {
+   "lesson": "uc3",
+   "why": "It makes the Silver table that this lesson adds up.",
+   "have": [
+    "workspace.shop_demo.orders_silver"
+   ]
+  }
+ },
+ {
+  "id": "uc5",
+  "track": "Build a small project",
+  "title": "5 · Run it every day",
+  "goal": "Put the load in a job, so that nobody has to press Run.",
+  "mins": 20,
+  "checks": [
+   {
+    "label": "Bronze has 7 rows",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.orders_bronze",
+    "want": [
+     [
+      7
+     ]
+    ]
+   },
+   {
+    "label": "Silver has 4 orders, and order 1 costs $120",
+    "sql": "SELECT count(*), max(CASE WHEN order_id = 1 THEN amount END) FROM workspace.shop_demo.orders_silver",
+    "want": [
+     [
+      4,
+      "120.00"
+     ]
+    ]
+   },
+   {
+    "label": "Gold: $200 and $60",
+    "sql": "SELECT revenue FROM workspace.shop_demo.daily_sales ORDER BY order_date",
+    "want": [
+     [
+      "200.00"
+     ],
+     [
+      "60.00"
+     ]
+    ]
+   },
+   {
+    "label": "A job run succeeded",
+    "sql": "SELECT count(*) > 0 FROM system.lakeflow.job_run_timeline WHERE result_state = 'SUCCEEDED'",
+    "want": [
+     [
+      true
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "daily_load",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "%md\n# Daily load\nLoad new files, clean them, build Gold, and check the result."
+    },
+    {
+     "source": "COPY INTO workspace.shop_demo.orders_bronze\nFROM (\n  SELECT order_id, customer, order_date, amount, status, updated_at,\n         _metadata.file_path AS source_file,\n         current_timestamp() AS loaded_at\n  FROM '/Volumes/workspace/shop_demo/landing/'\n)\nFILEFORMAT = CSV\nFORMAT_OPTIONS ('header' = 'true');\n\nSELECT count(*) AS bronze_rows FROM workspace.shop_demo.orders_bronze;"
+    },
+    {
+     "source": "CREATE TABLE IF NOT EXISTS workspace.shop_demo.orders_silver (\n  order_id INT, customer STRING, order_date DATE,\n  amount DECIMAL(10,2), status STRING, updated_at TIMESTAMP\n);\n\nMERGE INTO workspace.shop_demo.orders_silver AS t\nUSING (\n  SELECT * FROM (\n    SELECT CAST(order_id AS INT) AS order_id, trim(customer) AS customer,\n           CAST(order_date AS DATE) AS order_date,\n           try_cast(amount AS DECIMAL(10,2)) AS amount,\n           lower(trim(status)) AS status,\n           CAST(updated_at AS TIMESTAMP) AS updated_at,\n           row_number() OVER (PARTITION BY order_id\n                              ORDER BY updated_at DESC) AS rn\n    FROM workspace.shop_demo.orders_bronze\n    WHERE try_cast(amount AS DECIMAL(10,2)) IS NOT NULL  -- no bad amounts\n  ) WHERE rn = 1  -- newest row per order\n) AS s\nON t.order_id = s.order_id\nWHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET\n  customer = s.customer, order_date = s.order_date, amount = s.amount,\n  status = s.status, updated_at = s.updated_at\nWHEN NOT MATCHED THEN INSERT\n  (order_id, customer, order_date, amount, status, updated_at)\n  VALUES (s.order_id, s.customer, s.order_date,\n          s.amount, s.status, s.updated_at);"
+    },
+    {
+     "source": "CREATE OR REPLACE TABLE workspace.shop_demo.daily_sales AS\nSELECT order_date, count(*) AS paid_orders, sum(amount) AS revenue\nFROM workspace.shop_demo.orders_silver\nWHERE status = 'paid'\nGROUP BY order_date;"
+    },
+    {
+     "source": "SELECT assert_true(count(*) > 0, 'Silver has no orders')\nFROM workspace.shop_demo.orders_silver;\n\nSELECT assert_true(\n  (SELECT sum(amount)  FROM workspace.shop_demo.orders_silver WHERE status = 'paid')\n  = (SELECT sum(revenue) FROM workspace.shop_demo.daily_sales),\n  'Gold revenue does not match Silver');"
+    }
+   ]
+  },
+  "files": [
+   {
+    "name": "orders_2026-03-02.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,120.00,paid,2026-03-02 08:00:00\n5,Eva,2026-03-02,60.00,paid,2026-03-02 08:30:00\n",
+    "to": "workspace.shop_demo.landing"
+   }
+  ],
+  "go": "jobs",
+  "note": "No email leaves this computer. The run page shows the message that Databricks would send.",
+  "ref": "12 · Use case 5",
+  "needs": {
+   "lesson": "uc4",
+   "why": "Lessons 1 to 4 make the volume and the three tables that this job updates.",
+   "have": [
+    "/Volumes/workspace/shop_demo/landing/orders_2026-03-01.csv",
+    "workspace.shop_demo.orders_bronze",
+    "workspace.shop_demo.orders_silver",
+    "workspace.shop_demo.daily_sales"
+   ]
+  }
+ },
+ {
+  "id": "uc6",
+  "track": "Build a small project",
+  "title": "6 · Let a pipeline do the work",
+  "goal": "Declare the tables. The pipeline works out the order, what is new, and what changed.",
+  "mins": 20,
+  "checks": [
+   {
+    "label": "pipe_orders_raw has 10 rows",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.pipe_orders_raw",
+    "want": [
+     [
+      10
+     ]
+    ]
+   },
+   {
+    "label": "pipe_orders_checked has 9 rows",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.pipe_orders_checked",
+    "want": [
+     [
+      9
+     ]
+    ]
+   },
+   {
+    "label": "pipe_orders has 5 orders",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.pipe_orders",
+    "want": [
+     [
+      5
+     ]
+    ]
+   },
+   {
+    "label": "Sales are $120, $60, and $40",
+    "sql": "SELECT revenue FROM workspace.shop_demo.pipe_daily_sales ORDER BY order_date",
+    "want": [
+     [
+      "120.00"
+     ],
+     [
+      "60.00"
+     ],
+     [
+      "40.00"
+     ]
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "orders_2026-03-01.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,100.00,paid,2026-03-01 09:00:00\n2, Ben ,2026-03-01,80.00,PAID,2026-03-01 09:05:00\n3,Cy,2026-03-01,abc,paid,2026-03-01 09:10:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n",
+    "to": "workspace.shop_demo.daily_orders"
+   },
+   {
+    "name": "orders_2026-03-02.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,120.00,paid,2026-03-02 08:00:00\n5,Eva,2026-03-02,60.00,paid,2026-03-02 08:30:00\n",
+    "to": "workspace.shop_demo.daily_orders"
+   },
+   {
+    "name": "orders_2026-03-03.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,110.00,paid,2026-03-01 18:00:00\n2,Ben,2026-03-01,80.00,cancelled,2026-03-03 08:00:00\n6,Flo,2026-03-03,40.00,paid,2026-03-03 08:30:00\n",
+    "to": "workspace.shop_demo.daily_orders"
+   }
+  ],
+  "pipeline": {
+   "name": "daily_orders_pipeline",
+   "catalog": "workspace",
+   "schema": "shop_demo",
+   "setup": "CREATE SCHEMA IF NOT EXISTS workspace.shop_demo;\nCREATE VOLUME IF NOT EXISTS workspace.shop_demo.landing;\nCREATE VOLUME IF NOT EXISTS workspace.shop_demo.daily_orders;",
+   "files": [
+    {
+     "name": "transformations.sql",
+     "language": "sql",
+     "code": "-- 1. Bronze: add the rows of each new file, as they came\nCREATE OR REFRESH STREAMING TABLE pipe_orders_raw AS\nSELECT *, _metadata.file_path AS source_file\nFROM STREAM read_files(\n  '/Volumes/workspace/shop_demo/daily_orders/',\n  format => 'csv', header => true,\n  schema => 'order_id STRING, customer STRING, order_date STRING,\n             amount STRING, status STRING, updated_at STRING');\n\n-- 2. Clean the new rows, and leave out the ones you can't use\nCREATE OR REFRESH STREAMING TABLE pipe_orders_checked (\n  CONSTRAINT usable_row EXPECT (\n    order_id IS NOT NULL AND order_date IS NOT NULL\n    AND amount IS NOT NULL AND updated_at IS NOT NULL\n  ) ON VIOLATION DROP ROW\n) AS\nSELECT try_cast(order_id AS INT) AS order_id,\n       trim(customer) AS customer,\n       try_cast(order_date AS DATE) AS order_date,\n       try_cast(amount AS DECIMAL(10,2)) AS amount,\n       lower(trim(status)) AS status,\n       try_cast(updated_at AS TIMESTAMP) AS updated_at\nFROM STREAM(pipe_orders_raw);\n\n-- 3. Silver: one row for each order. This part inserts and updates\nCREATE OR REFRESH STREAMING TABLE pipe_orders;\n\nCREATE FLOW apply_orders AS AUTO CDC INTO pipe_orders\nFROM STREAM(pipe_orders_checked)\nKEYS (order_id)            -- which order is it?\nSEQUENCE BY updated_at     -- which row is newer?\nSTORED AS SCD TYPE 1;      -- keep only the newest values\n\n-- 4. Gold: paid sales per day\nCREATE OR REFRESH MATERIALIZED VIEW pipe_daily_sales AS\nSELECT order_date, count(*) AS paid_orders, sum(amount) AS revenue\nFROM pipe_orders\nWHERE status = 'paid'\nGROUP BY order_date;"
+    }
+   ]
+  },
+  "go": "pipelines",
+  "ref": "12 · Use case 6"
+ },
+ {
+  "id": "pipeline-python",
+  "track": "Build a small project",
+  "title": "The shop as a Python pipeline",
+  "goal": "The same three layers with decorators, and a delete that arrives as an event.",
+  "mins": 15,
+  "checks": [
+   {
+    "label": "orders has 101 and 103",
+    "sql": "SELECT order_id, amount FROM shop.pipe.orders ORDER BY 1",
+    "want": [
+     [
+      101,
+      "120.00"
+     ],
+     [
+      103,
+      "50.00"
+     ]
+    ]
+   },
+   {
+    "label": "One paid order, $120",
+    "sql": "SELECT paid_orders, revenue FROM shop.pipe.daily_revenue",
+    "want": [
+     [
+      1,
+      "120.00"
+     ]
+    ]
+   }
+  ],
+  "files": [
+   {
+    "name": "orders/events_1.json",
+    "to": "shop.bronze.landing",
+    "text": "{\"order_id\": 101, \"customer\": \" Ana \", \"order_date\": \"2026-03-01\", \"amount\": \"100.00\", \"status\": \"PAID\", \"op\": \"INSERT\", \"seq\": 1}\n{\"order_id\": 102, \"customer\": \"Ben\", \"order_date\": \"2026-03-01\", \"amount\": \"80.00\", \"status\": \"paid\", \"op\": \"INSERT\", \"seq\": 2}\n{\"order_id\": 103, \"customer\": \"Cy\", \"order_date\": \"2026-03-01\", \"amount\": \"50.00\", \"status\": \"cancelled\", \"op\": \"INSERT\", \"seq\": 3}\n{\"order_id\": 104, \"customer\": \"Dee\", \"order_date\": \"2026-03-01\", \"amount\": \"abc\", \"status\": \"paid\", \"op\": \"INSERT\", \"seq\": 4}\n{\"order_id\": 101, \"customer\": \" Ana \", \"order_date\": \"2026-03-01\", \"amount\": \"120.00\", \"status\": \"PAID\", \"op\": \"UPDATE\", \"seq\": 5}\n{\"order_id\": 102, \"customer\": null, \"order_date\": null, \"amount\": null, \"status\": null, \"op\": \"DELETE\", \"seq\": 6}\n"
+   }
+  ],
+  "pipeline": {
+   "name": "shop_python_pipeline",
+   "catalog": "shop",
+   "schema": "pipe",
+   "setup": "CREATE CATALOG IF NOT EXISTS shop; CREATE SCHEMA IF NOT EXISTS shop.bronze; CREATE SCHEMA IF NOT EXISTS shop.pipe; CREATE VOLUME IF NOT EXISTS shop.bronze.landing;",
+   "files": [
+    {
+     "name": "shop.py",
+     "language": "python",
+     "code": "from pyspark import pipelines as dp\nfrom pyspark.sql import functions as F\n\n# Bronze: append each new file\n@dp.table(comment=\"Raw order events\")\ndef order_events():\n    return (spark.readStream.format(\"cloudFiles\")\n            .option(\"cloudFiles.format\", \"json\")\n            .load(\"/Volumes/shop/bronze/landing/orders\"))\n\n# Clean the events, and drop rows that can't be used\n@dp.temporary_view\n@dp.expect_or_drop(\"has_order_id\", \"order_id IS NOT NULL\")\n@dp.expect_or_drop(\"good_amount\", \"op = 'DELETE' OR amount IS NOT NULL\")\ndef clean_events():\n    return spark.readStream.table(\"order_events\").selectExpr(\n        \"CAST(order_id AS INT) AS order_id\",\n        \"trim(customer) AS customer\",\n        \"CAST(order_date AS DATE) AS order_date\",\n        \"try_cast(amount AS DECIMAL(10,2)) AS amount\",\n        \"lower(status) AS status\",\n        \"op\",\n        \"CAST(seq AS BIGINT) AS seq\")\n\n# Silver: apply the changes in order\ndp.create_streaming_table(\"orders\")\ndp.create_auto_cdc_flow(\n    target=\"orders\",\n    source=\"clean_events\",\n    keys=[\"order_id\"],\n    sequence_by=F.col(\"seq\"),\n    apply_as_deletes=F.expr(\"op = 'DELETE'\"),\n    except_column_list=[\"op\", \"seq\"],\n    stored_as_scd_type=1)          # \"2\" keeps the old values too\n\n# Gold: keep the daily total up to date\n@dp.materialized_view(comment=\"Paid sales per day\")\ndef daily_revenue():\n    return (spark.read.table(\"orders\")\n            .where(\"status = 'paid'\")\n            .groupBy(\"order_date\")\n            .agg(F.count(\"*\").alias(\"paid_orders\"),\n                 F.sum(\"amount\").alias(\"revenue\")))"
+    }
+   ]
+  },
+  "go": "pipelines",
+  "ref": "9 · Pipelines"
+ },
+ {
+  "id": "incremental",
+  "track": "Build a small project",
+  "title": "Incremental load with Auto Loader",
+  "goal": "New CSV files, through a volume, into Bronze, Silver, and Gold. Each run loads only what is new.",
+  "mins": 20,
+  "checks": [
+   {
+    "label": "Bronze has 4 rows",
+    "sql": "SELECT count(*) FROM workspace.bronze.orders",
+    "want": [
+     [
+      4
+     ]
+    ]
+   },
+   {
+    "label": "Silver: $120, $80, $60",
+    "sql": "SELECT order_id, amount FROM workspace.silver.orders ORDER BY 1",
+    "want": [
+     [
+      101,
+      "120.00"
+     ],
+     [
+      102,
+      "80.00"
+     ],
+     [
+      103,
+      "60.00"
+     ]
+    ]
+   },
+   {
+    "label": "Gold: $200 and $60",
+    "sql": "SELECT revenue FROM workspace.gold.daily_revenue ORDER BY order_date",
+    "want": [
+     [
+      "200.00"
+     ],
+     [
+      "60.00"
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "incremental_load",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\n# Incremental load: files to Bronze, Silver, and Gold"
+    },
+    {
+     "source": "%md\n## Set up, once"
+    },
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.bronze;\nCREATE SCHEMA IF NOT EXISTS workspace.silver;\nCREATE SCHEMA IF NOT EXISTS workspace.gold;\n\nCREATE VOLUME IF NOT EXISTS workspace.bronze.progress;   -- remembers which files are done\n\nCREATE TABLE IF NOT EXISTS workspace.silver.orders (\n  order_id   INT,\n  order_date DATE,\n  amount     DECIMAL(10,2),\n  status     STRING,\n  file_time  TIMESTAMP,       -- from the file name\n  loaded_at  TIMESTAMP        -- when Bronze got the row\n);\n\nCREATE TABLE IF NOT EXISTS workspace.gold.daily_revenue (\n  order_date  DATE,\n  paid_orders BIGINT,\n  revenue     DECIMAL(12,2)\n);\n\nCREATE VOLUME IF NOT EXISTS workspace.bronze.files;"
+    },
+    {
+     "source": "dbutils.fs.put(\"/Volumes/workspace/bronze/files/2026-03-01_0700.csv\",\n\"\"\"order_id,order_date,amount,status\n101,03/01/2026,100.00,paid\n102,03/01/2026,80.00,PAID\n\"\"\", True)"
+    },
+    {
+     "source": "%md\n## Step 1. Files to Bronze"
+    },
+    {
+     "source": "FILES    = \"/Volumes/workspace/bronze/files\"         # option B: \"s3://your-bucket/orders\"\nPROGRESS = \"/Volumes/workspace/bronze/progress/orders\"\n\n(spark.readStream.format(\"cloudFiles\")               # Auto Loader: only new files\n    .option(\"cloudFiles.format\", \"csv\")\n    .option(\"cloudFiles.schemaLocation\", PROGRESS)\n    .option(\"header\", \"true\")\n    .load(FILES)\n    .selectExpr(\"*\",\n                \"_metadata.file_name AS file_name\",  # where did the row come from?\n                \"current_timestamp() AS loaded_at\")  # when did we load it?\n    .writeStream\n    .option(\"checkpointLocation\", PROGRESS)          # remembers the files that are done\n    .option(\"mergeSchema\", \"true\")\n    .trigger(availableNow=True)                      # load what is new, then stop\n    .toTable(\"workspace.bronze.orders\")\n    .awaitTermination())"
+    },
+    {
+     "source": "%md\n## Step 2. Bronze to Silver"
+    },
+    {
+     "source": "%sql\nCREATE OR REPLACE TEMP VIEW clean_orders AS\nSELECT\n  try_cast(order_id AS INT) AS order_id,\n  -- text to date\n  to_date(try_to_timestamp(order_date, 'MM/dd/yyyy')) AS order_date,\n  -- text to number\n  try_cast(amount AS DECIMAL(10,2)) AS amount,\n  -- PAID to paid\n  lower(trim(status)) AS status,\n  -- 2026-03-01_0700.csv to a time\n  try_to_timestamp(left(file_name, 15), 'yyyy-MM-dd_HHmm') AS file_time,\n  loaded_at\nFROM workspace.bronze.orders\n-- only rows that Silver doesn't have yet\nWHERE loaded_at > (SELECT coalesce(max(loaded_at), TIMESTAMP '1900-01-01')\n                   FROM workspace.silver.orders);"
+    },
+    {
+     "source": "%sql\nCREATE OR REPLACE TEMP VIEW newest_orders AS\nSELECT order_id, order_date, amount, status, file_time, loaded_at\nFROM (\n  SELECT *, row_number() OVER (\n              PARTITION BY order_id\n              ORDER BY file_time DESC, loaded_at DESC) AS row_no\n  FROM clean_orders\n  WHERE order_id IS NOT NULL AND order_date IS NOT NULL\n    AND amount IS NOT NULL AND file_time IS NOT NULL   -- leave out bad rows\n)\nWHERE row_no = 1;"
+    },
+    {
+     "source": "%sql\nMERGE INTO workspace.silver.orders AS old\nUSING newest_orders AS new\nON old.order_id = new.order_id          -- the primary key\n\n-- we know this order: update it\nWHEN MATCHED AND new.file_time >= old.file_time THEN UPDATE SET *\n\n-- a new order: insert it\nWHEN NOT MATCHED THEN INSERT *;"
+    },
+    {
+     "source": "%md\n## Step 3. Silver to Gold"
+    },
+    {
+     "source": "%sql\nINSERT OVERWRITE workspace.gold.daily_revenue\nSELECT order_date,\n       count(*)                            AS paid_orders,\n       CAST(sum(amount) AS DECIMAL(12,2))  AS revenue\nFROM workspace.silver.orders\nWHERE status = 'paid'\nGROUP BY order_date;"
+    },
+    {
+     "source": "%sql\nSELECT * FROM workspace.bronze.orders ORDER BY file_name, order_id;\nSELECT order_id, order_date, amount, status FROM workspace.silver.orders ORDER BY order_id;\nSELECT * FROM workspace.gold.daily_revenue ORDER BY order_date;"
+    },
+    {
+     "source": "%md\n## The next day\nA new price for order 101, and a new order, 103."
+    },
+    {
+     "source": "dbutils.fs.put(\"/Volumes/workspace/bronze/files/2026-03-02_0700.csv\",\n\"\"\"order_id,order_date,amount,status\n101,03/01/2026,120.00,paid\n103,03/02/2026,60.00,paid\n\"\"\", True)"
+    },
+    {
+     "source": "FILES    = \"/Volumes/workspace/bronze/files\"         # option B: \"s3://your-bucket/orders\"\nPROGRESS = \"/Volumes/workspace/bronze/progress/orders\"\n\n(spark.readStream.format(\"cloudFiles\")               # Auto Loader: only new files\n    .option(\"cloudFiles.format\", \"csv\")\n    .option(\"cloudFiles.schemaLocation\", PROGRESS)\n    .option(\"header\", \"true\")\n    .load(FILES)\n    .selectExpr(\"*\",\n                \"_metadata.file_name AS file_name\",  # where did the row come from?\n                \"current_timestamp() AS loaded_at\")  # when did we load it?\n    .writeStream\n    .option(\"checkpointLocation\", PROGRESS)          # remembers the files that are done\n    .option(\"mergeSchema\", \"true\")\n    .trigger(availableNow=True)                      # load what is new, then stop\n    .toTable(\"workspace.bronze.orders\")\n    .awaitTermination())"
+    },
+    {
+     "source": "%sql\nCREATE OR REPLACE TEMP VIEW clean_orders AS\nSELECT\n  try_cast(order_id AS INT) AS order_id,\n  -- text to date\n  to_date(try_to_timestamp(order_date, 'MM/dd/yyyy')) AS order_date,\n  -- text to number\n  try_cast(amount AS DECIMAL(10,2)) AS amount,\n  -- PAID to paid\n  lower(trim(status)) AS status,\n  -- 2026-03-01_0700.csv to a time\n  try_to_timestamp(left(file_name, 15), 'yyyy-MM-dd_HHmm') AS file_time,\n  loaded_at\nFROM workspace.bronze.orders\n-- only rows that Silver doesn't have yet\nWHERE loaded_at > (SELECT coalesce(max(loaded_at), TIMESTAMP '1900-01-01')\n                   FROM workspace.silver.orders);"
+    },
+    {
+     "source": "%sql\nCREATE OR REPLACE TEMP VIEW newest_orders AS\nSELECT order_id, order_date, amount, status, file_time, loaded_at\nFROM (\n  SELECT *, row_number() OVER (\n              PARTITION BY order_id\n              ORDER BY file_time DESC, loaded_at DESC) AS row_no\n  FROM clean_orders\n  WHERE order_id IS NOT NULL AND order_date IS NOT NULL\n    AND amount IS NOT NULL AND file_time IS NOT NULL   -- leave out bad rows\n)\nWHERE row_no = 1;"
+    },
+    {
+     "source": "%sql\nMERGE INTO workspace.silver.orders AS old\nUSING newest_orders AS new\nON old.order_id = new.order_id          -- the primary key\n\n-- we know this order: update it\nWHEN MATCHED AND new.file_time >= old.file_time THEN UPDATE SET *\n\n-- a new order: insert it\nWHEN NOT MATCHED THEN INSERT *;"
+    },
+    {
+     "source": "%sql\nINSERT OVERWRITE workspace.gold.daily_revenue\nSELECT order_date,\n       count(*)                            AS paid_orders,\n       CAST(sum(amount) AS DECIMAL(12,2))  AS revenue\nFROM workspace.silver.orders\nWHERE status = 'paid'\nGROUP BY order_date;"
+    },
+    {
+     "source": "%sql\nSELECT * FROM workspace.bronze.orders ORDER BY file_name, order_id;\nSELECT order_id, order_date, amount, status FROM workspace.silver.orders ORDER BY order_id;\nSELECT * FROM workspace.gold.daily_revenue ORDER BY order_date;"
+    },
+    {
+     "source": "%md\n## Rows that can't be used"
+    },
+    {
+     "source": "%sql\nSELECT file_name, order_id, order_date, amount\nFROM workspace.bronze.orders\nWHERE try_cast(order_id AS INT) IS NULL\n   OR try_to_timestamp(order_date, 'MM/dd/yyyy') IS NULL\n   OR try_cast(amount AS DECIMAL(10,2)) IS NULL\n   OR try_to_timestamp(left(file_name, 15), 'yyyy-MM-dd_HHmm') IS NULL;"
+    }
+   ]
+  },
+  "ref": "18 · Incremental load",
+  "real": "On AWS you would point the volume at an S3 folder. In this lab, a volume is a folder on this computer."
+ },
+ {
+  "id": "starter",
+  "track": "Build a small project",
+  "title": "A notebook to copy for your own files",
+  "goal": "One notebook that loads, cleans, sets bad rows aside, and builds a result. You change only the first cell.",
+  "mins": 15,
+  "checks": [
+   {
+    "label": "Silver has 4 orders",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.starter_orders_silver",
+    "want": [
+     [
+      4
+     ]
+    ]
+   },
+   {
+    "label": "One bad row was set aside",
+    "sql": "SELECT count(*) FROM workspace.shop_demo.starter_orders_bad",
+    "want": [
+     [
+      1
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "starter_orders",
+   "language": "python",
+   "cells": [
+    {
+     "source": "# CHANGE 1: where the tables go, and a short name for this load\nPLACE = \"workspace.shop_demo\"\nNAME = \"starter_orders\"\n\n# CHANGE 2: the folder where new files arrive\nFILES = \"/Volumes/workspace/shop_demo/landing/\"\n\n# CHANGE 3: what makes a row unique, and which column says what is newer\nKEY = \"order_id\"\nNEWEST = \"updated_at\"\n\n# CHANGE 4: each column, and how to clean it. Then: which rows are good?\nCOLUMNS = {\n    \"order_id\":   \"try_cast(order_id AS INT)\",\n    \"customer\":   \"trim(customer)\",\n    \"order_date\": \"try_cast(order_date AS DATE)\",\n    \"amount\":     \"try_cast(amount AS DECIMAL(10,2))\",\n    \"status\":     \"lower(trim(status))\",\n    \"updated_at\": \"try_cast(updated_at AS TIMESTAMP)\",\n}\nGOOD_ROW = \"order_date IS NOT NULL AND amount >= 0\"\n\n# CHANGE 5: the question that people ask\nQUESTION = \"\"\"\n    SELECT order_date, count(*) AS paid_orders, sum(amount) AS revenue\n    FROM {silver}\n    WHERE status = 'paid'\n    GROUP BY order_date\n\"\"\""
+    },
+    {
+     "source": "# Bronze: load each new file once, and keep it as it came\nbronze, silver, gold, bad = [f\"{PLACE}.{NAME}_{end}\" for end in (\"bronze\", \"silver\", \"gold\", \"bad\")]\nspark.sql(f\"CREATE VOLUME IF NOT EXISTS {PLACE}.{NAME}_state\")\nstate = f\"/Volumes/{PLACE.replace('.', '/')}/{NAME}_state\"   # remembers what was loaded\n\n(spark.readStream.format(\"cloudFiles\")                       # this is Auto Loader\n    .option(\"cloudFiles.format\", \"csv\")\n    .option(\"cloudFiles.schemaLocation\", state)\n    .option(\"header\", \"true\")\n    .load(FILES)\n    .selectExpr(\"*\", \"_metadata.file_path AS source_file\", \"current_timestamp() AS loaded_at\")\n    .writeStream\n    .option(\"checkpointLocation\", state)\n    .option(\"mergeSchema\", \"true\")\n    .trigger(availableNow=True)                              # load what is new, then stop\n    .toTable(bronze)\n    .awaitTermination())"
+    },
+    {
+     "source": "# Silver: clean every row, put bad rows aside, and keep the newest row for each key\nnames = \", \".join(COLUMNS)\ncleaning = \", \".join(f\"{how} AS {name}\" for name, how in COLUMNS.items())\ngood = f\"({KEY} IS NOT NULL AND {NEWEST} IS NOT NULL AND ({GOOD_ROW}))\"\nspark.sql(f\"\"\"\n    SELECT {cleaning}, to_json(struct(*)) AS original_row\n    FROM {bronze}\n\"\"\").createOrReplaceTempView(\"cleaned\")\n\nspark.sql(f\"CREATE OR REPLACE TABLE {bad} AS SELECT original_row FROM cleaned WHERE {good} IS NOT TRUE\")\nspark.sql(f\"CREATE TABLE IF NOT EXISTS {silver} AS SELECT {names} FROM cleaned WHERE false\")\nspark.sql(f\"\"\"\n    MERGE INTO {silver} AS t\n    USING (\n        SELECT {names} FROM (\n            SELECT *, row_number() OVER (PARTITION BY {KEY} ORDER BY {NEWEST} DESC) AS rn\n            FROM cleaned WHERE {good}\n        ) WHERE rn = 1\n    ) AS s\n    ON t.{KEY} = s.{KEY}\n    WHEN MATCHED AND s.{NEWEST} > t.{NEWEST} THEN UPDATE SET *\n    WHEN NOT MATCHED THEN INSERT *\n\"\"\")"
+    },
+    {
+     "source": "# Check first. Then Gold: the answer that people read\nrows = spark.table(silver).count()\nkeys = spark.table(silver).select(KEY).distinct().count()\nassert rows > 0, \"Silver is empty: did a file arrive, and is GOOD_ROW right?\"\nassert rows == keys, f\"{KEY} is in Silver more than once\"\n\nspark.sql(f\"CREATE OR REPLACE TABLE {gold} AS {QUESTION.format(silver=silver)}\")\nprint(f\"Bronze {spark.table(bronze).count()} rows, Silver {rows}, bad {spark.table(bad).count()}\")\nspark.table(gold).show()"
+    }
+   ]
+  },
+  "files": [
+   {
+    "name": "orders_2026-03-01.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,100.00,paid,2026-03-01 09:00:00\n2, Ben ,2026-03-01,80.00,PAID,2026-03-01 09:05:00\n3,Cy,2026-03-01,abc,paid,2026-03-01 09:10:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n4,Dee,2026-03-01,50.00,cancelled,2026-03-01 09:15:00\n",
+    "to": "workspace.shop_demo.landing"
+   },
+   {
+    "name": "orders_2026-03-02.csv",
+    "text": "order_id,customer,order_date,amount,status,updated_at\n1,Ana,2026-03-01,120.00,paid,2026-03-02 08:00:00\n5,Eva,2026-03-02,60.00,paid,2026-03-02 08:30:00\n",
+    "to": "workspace.shop_demo.landing"
+   }
+  ],
+  "ref": "12 · Now use your own data",
+  "needs": {
+   "lesson": null,
+   "why": "This notebook reads both order files. The buttons under Practice files put them in the volume, and make the volume if it isn't there.",
+   "have": [
+    "/Volumes/workspace/shop_demo/landing/orders_2026-03-01.csv",
+    "/Volumes/workspace/shop_demo/landing/orders_2026-03-02.csv"
+   ]
+  }
+ },
+ {
+  "id": "uc7",
+  "track": "Everyday tasks",
+  "title": "7 · Replace a lookup table",
+  "goal": "A small list arrives complete each month. Check it, and then replace the table in one step.",
+  "mins": 10,
+  "checks": [
+   {
+    "label": "Austin, Denver, Portland",
+    "sql": "SELECT city, state FROM workspace.shop_demo.city_state ORDER BY city_id",
+    "want": [
+     [
+      "Austin",
+      "TX"
+     ],
+     [
+      "Denver",
+      "CO"
+     ],
+     [
+      "Portland",
+      "OR"
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "replace_lookup_table",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "CREATE SCHEMA IF NOT EXISTS workspace.shop_demo;\n\nCREATE TABLE IF NOT EXISTS workspace.shop_demo.city_state (\n  city_id INT, city STRING, state STRING\n);\n\nINSERT OVERWRITE workspace.shop_demo.city_state VALUES\n  (1, 'Austin', 'TX'),\n  (2, 'Denver', 'CO'),\n  (3, 'Boise',  'ID');"
+    },
+    {
+     "source": "CREATE OR REPLACE TABLE workspace.shop_demo.city_state_new AS\nSELECT * FROM VALUES\n  (1, 'Austin',   'TX'),\n  (2, ' Denver ', 'co'),       -- needs cleaning\n  (4, 'Portland', 'OR')        -- new, and Boise is gone\n  AS file(city_id, city, state);"
+    },
+    {
+     "source": "-- 1. Stop if the new list is too short or has a key twice\nSELECT assert_true(count(*) >= 3, 'The new list is too short')\nFROM workspace.shop_demo.city_state_new;\n\nSELECT assert_true(count(*) = count(DISTINCT city_id),\n                   'A city_id is missing or there twice')\nFROM workspace.shop_demo.city_state_new;\n\n-- 2. Replace every row in one transaction\nINSERT OVERWRITE workspace.shop_demo.city_state\nSELECT city_id, trim(city), upper(trim(state))\nFROM workspace.shop_demo.city_state_new;\n\nSELECT * FROM workspace.shop_demo.city_state ORDER BY city_id;"
+    }
+   ]
+  },
+  "ref": "13 · Use case 7"
+ },
+ {
+  "id": "uc8",
+  "track": "Everyday tasks",
+  "title": "8 · Keep history with SCD1 or SCD2",
+  "goal": "Ana moves from Austin to Denver. Which city gets the sale from February?",
+  "mins": 20,
+  "checks": [
+   {
+    "label": "SCD1: Ana lives in Denver",
+    "sql": "SELECT city FROM workspace.shop_demo.customers_scd1 WHERE customer_id = 1",
+    "want": [
+     [
+      "Denver"
+     ]
+    ]
+   },
+   {
+    "label": "SCD2: Ana has two rows",
+    "sql": "SELECT city, valid_to IS NULL FROM workspace.shop_demo.customers_scd2 WHERE customer_id = 1 ORDER BY valid_from",
+    "want": [
+     [
+      "Austin",
+      false
+     ],
+     [
+      "Denver",
+      true
+     ]
+    ]
+   },
+   {
+    "label": "One current row for each customer",
+    "sql": "SELECT count(*) FROM (SELECT customer_id FROM workspace.shop_demo.customers_scd2 GROUP BY customer_id HAVING count_if(is_current) <> 1)",
+    "want": [
+     [
+      0
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "scd1_and_scd2",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "CREATE SCHEMA IF NOT EXISTS workspace.shop_demo;\n\n-- The same two customers in both tables\nCREATE OR REPLACE TABLE workspace.shop_demo.customers_scd1 AS\nSELECT * FROM VALUES\n  (1, 'Ana', 'Austin', DATE'2026-01-01'),\n  (2, 'Ben', 'Boise',  DATE'2026-01-01')\n  AS c(customer_id, name, city, changed_on);\n\nCREATE OR REPLACE TABLE workspace.shop_demo.customers_scd2 AS\nSELECT customer_id, name, city,\n       changed_on AS valid_from,\n       CAST(NULL AS DATE) AS valid_to,\n       true AS is_current\nFROM workspace.shop_demo.customers_scd1;\n\n-- What arrives on March 10: Ana moved, Ben is the same, Cy is new\nCREATE OR REPLACE TABLE workspace.shop_demo.customer_updates AS\nSELECT * FROM VALUES\n  (1, 'Ana', 'Denver', DATE'2026-03-10'),\n  (2, 'Ben', 'Boise',  DATE'2026-03-10'),\n  (3, 'Cy',  'Reno',   DATE'2026-03-10')\n  AS u(customer_id, name, city, changed_on);\n\n-- Ana bought something before and after she moved\nCREATE OR REPLACE TABLE workspace.shop_demo.customer_sales AS\nSELECT * FROM VALUES\n  (1, DATE'2026-02-10', 100.00),\n  (1, DATE'2026-04-05',  50.00)\n  AS s(customer_id, order_date, amount);"
+    },
+    {
+     "source": "%md\n## SCD1: replace the old value"
+    },
+    {
+     "source": "MERGE INTO workspace.shop_demo.customers_scd1 AS t\nUSING workspace.shop_demo.customer_updates AS s\nON t.customer_id = s.customer_id\nWHEN MATCHED AND s.changed_on > t.changed_on THEN UPDATE SET\n  name = s.name, city = s.city, changed_on = s.changed_on\nWHEN NOT MATCHED THEN INSERT\n  (customer_id, name, city, changed_on)\n  VALUES (s.customer_id, s.name, s.city, s.changed_on);\n\nSELECT * FROM workspace.shop_demo.customers_scd1 ORDER BY customer_id;"
+    },
+    {
+     "source": "%md\n## SCD2: end the old row, and add a new one"
+    },
+    {
+     "source": "MERGE INTO workspace.shop_demo.customers_scd2 AS t\nUSING (\n  -- Every update once: ends an old row, or adds a new customer\n  SELECT customer_id AS merge_key, *\n  FROM workspace.shop_demo.customer_updates\n  UNION ALL\n  -- A moved customer a second time: adds the new row\n  SELECT NULL AS merge_key, u.*\n  FROM workspace.shop_demo.customer_updates AS u\n  JOIN workspace.shop_demo.customers_scd2 AS c\n    ON u.customer_id = c.customer_id AND c.is_current\n  WHERE u.city IS DISTINCT FROM c.city\n    AND u.changed_on > c.valid_from\n) AS s\nON t.customer_id = s.merge_key AND t.is_current\nWHEN MATCHED AND s.city IS DISTINCT FROM t.city\n             AND s.changed_on > t.valid_from THEN UPDATE SET\n  valid_to = s.changed_on, is_current = false\nWHEN NOT MATCHED THEN INSERT\n  (customer_id, name, city, valid_from, valid_to, is_current)\n  VALUES (s.customer_id, s.name, s.city, s.changed_on, NULL, true);\n\nSELECT * FROM workspace.shop_demo.customers_scd2\nORDER BY customer_id, valid_from;"
+    },
+    {
+     "source": "%md\n## The same report, two answers"
+    },
+    {
+     "source": "-- SCD1: every sale counts for the city of today\nSELECT c.city, sum(s.amount) AS sales\nFROM workspace.shop_demo.customer_sales AS s\nJOIN workspace.shop_demo.customers_scd1 AS c\n  ON s.customer_id = c.customer_id\nGROUP BY c.city;\n\n-- SCD2: every sale counts for the city on that day\nSELECT c.city, sum(s.amount) AS sales\nFROM workspace.shop_demo.customer_sales AS s\nJOIN workspace.shop_demo.customers_scd2 AS c\n  ON  s.customer_id = c.customer_id\n  AND s.order_date >= c.valid_from\n  AND (s.order_date < c.valid_to OR c.valid_to IS NULL)\nGROUP BY c.city\nORDER BY c.city;"
+    },
+    {
+     "source": "%md\n## Check: this must return no rows"
+    },
+    {
+     "source": "-- This must return no rows\nSELECT customer_id, count_if(is_current) AS current_rows\nFROM workspace.shop_demo.customers_scd2\nGROUP BY customer_id\nHAVING count_if(is_current) <> 1;"
+    }
+   ]
+  },
+  "ref": "13 · Use case 8"
+ },
+ {
+  "id": "uc9",
+  "track": "Everyday tasks",
+  "title": "9 · Give others access, and hide a column",
+  "goal": "Analysts may read Gold, but not Silver. Names are hidden from everyone outside support.",
+  "mins": 15,
+  "checks": [
+   {
+    "label": "analysts may read Gold",
+    "sql": "SHOW GRANTS `analysts` ON SCHEMA shop.gold",
+    "want": [
+     [
+      "analysts",
+      "USE CATALOG",
+      "CATALOG",
+      "shop"
+     ],
+     [
+      "analysts",
+      "USE SCHEMA",
+      "SCHEMA",
+      "shop.gold"
+     ],
+     [
+      "analysts",
+      "SELECT",
+      "SCHEMA",
+      "shop.gold"
+     ]
+    ]
+   },
+   {
+    "label": "analysts may read Silver, too (step 3)",
+    "sql": "SHOW GRANTS `analysts` ON SCHEMA shop.silver",
+    "want": [
+     [
+      "analysts",
+      "USE CATALOG",
+      "CATALOG",
+      "shop"
+     ],
+     [
+      "analysts",
+      "USE SCHEMA",
+      "SCHEMA",
+      "shop.silver"
+     ],
+     [
+      "analysts",
+      "SELECT",
+      "SCHEMA",
+      "shop.silver"
+     ]
+    ]
+   }
+  ],
+  "query": {
+   "name": "uc9_access",
+   "sql": "GRANT USE CATALOG ON CATALOG shop      TO `analysts`;\nGRANT USE SCHEMA  ON SCHEMA  shop.gold TO `analysts`;\nGRANT SELECT      ON SCHEMA  shop.gold TO `analysts`;\n\nSHOW GRANTS ON SCHEMA shop.gold;   -- check the result\n\nCREATE OR REPLACE FUNCTION shop.silver.mask_name(name STRING)\nRETURN CASE WHEN is_account_group_member('support') THEN name ELSE '***' END;\n\nALTER TABLE shop.silver.orders\nALTER COLUMN customer SET MASK shop.silver.mask_name;\n\nSELECT order_id, customer, amount FROM shop.silver.orders;"
+  },
+  "ref": "7 · Unity Catalog, and use case 9",
+  "needs": {
+   "lesson": "medallion",
+   "why": "It makes the Silver and Gold tables that you share here.",
+   "have": [
+    "shop.silver.orders",
+    "shop.gold.daily_revenue"
+   ]
+  }
+ },
+ {
+  "id": "everyday",
+  "track": "Everyday tasks",
+  "title": "Everyday scripts",
+  "goal": "Check a table, remove duplicates, undo a mistake, rebuild days, and make a test copy.",
+  "mins": 25,
+  "checks": [
+   {
+    "label": "Five orders, and no duplicates",
+    "sql": "SELECT count(*), count(DISTINCT order_id) FROM workspace.scripts_lab.sales",
+    "want": [
+     [
+      5,
+      5
+     ]
+    ]
+   },
+   {
+    "label": "Three days were built",
+    "sql": "SELECT count(*) FROM workspace.scripts_lab.sales_per_day",
+    "want": [
+     [
+      3
+     ]
+    ]
+   },
+   {
+    "label": "The original kept its names after the test copy changed",
+    "sql": "SELECT min(customer) FROM workspace.scripts_lab.sales",
+    "want": [
+     [
+      "Ana"
+     ]
+    ]
+   }
+  ],
+  "notebook": {
+   "name": "everyday_scripts",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "CREATE SCHEMA IF NOT EXISTS workspace.scripts_lab;\n\nCREATE OR REPLACE TABLE workspace.scripts_lab.sales AS\nSELECT * FROM VALUES\n  (1, 'Ana', DATE'2026-03-01', 100.00, 'paid', TIMESTAMP'2026-03-01 08:00:00'),\n  (2, 'Ben', DATE'2026-03-01',  80.00, 'paid', TIMESTAMP'2026-03-01 08:00:00'),\n  (2, 'Ben', DATE'2026-03-01',  85.00, 'paid', TIMESTAMP'2026-03-02 08:00:00'),  -- order 2 again, with a new amount\n  (3, 'Ana', DATE'2026-03-02',  40.00, 'open', TIMESTAMP'2026-03-02 08:00:00'),\n  (4, 'Cy',  DATE'2026-03-04',  60.00, 'paid', TIMESTAMP'2026-03-04 08:00:00'),\n  (5, 'Ana', DATE'2026-03-05',  50.00, 'paid', TIMESTAMP'2026-03-05 08:00:00')\n  AS s(order_id, customer, order_date, amount, status, loaded_at);"
+    },
+    {
+     "source": "%md\n## Check a table"
+    },
+    {
+     "source": "WITH checks AS (\n  SELECT 'table is empty' AS check_name, if(count(*) = 0, 1, 0) AS problems FROM workspace.scripts_lab.sales\n  UNION ALL\n  SELECT 'key is missing',     count_if(order_id IS NULL)               FROM workspace.scripts_lab.sales\n  UNION ALL\n  SELECT 'key is there twice', count(order_id) - count(DISTINCT order_id) FROM workspace.scripts_lab.sales\n  UNION ALL\n  SELECT 'amount below 0',     count_if(amount < 0)                     FROM workspace.scripts_lab.sales\n  UNION ALL\n  SELECT 'unknown status',     count_if(coalesce(status, '') NOT IN ('paid', 'open')) FROM workspace.scripts_lab.sales\n)\nSELECT check_name, problems, if(problems = 0, 'ok', 'LOOK') AS result\nFROM checks\nORDER BY problems DESC, check_name;"
+    },
+    {
+     "source": "%md\n## Remove duplicates, and keep the newest"
+    },
+    {
+     "source": "-- 1. Which keys are there more than once?\nSELECT order_id, count(*) AS copies\nFROM workspace.scripts_lab.sales\nGROUP BY order_id\nHAVING count(*) > 1;\n\n-- 2. Note the newest version number. It is your way back\nDESCRIBE HISTORY workspace.scripts_lab.sales LIMIT 1;\n\n-- 3. Keep only the newest row for each key\nINSERT OVERWRITE workspace.scripts_lab.sales\nSELECT * EXCEPT (rn)\nFROM (\n  SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY loaded_at DESC) AS rn\n  FROM workspace.scripts_lab.sales\n)\nWHERE rn = 1;\n\nSELECT order_id, amount FROM workspace.scripts_lab.sales ORDER BY order_id;"
+    },
+    {
+     "source": "%md\n## Correct a row"
+    },
+    {
+     "source": "-- 1. Look first. Use the same WHERE as in the UPDATE\nSELECT * FROM workspace.scripts_lab.sales WHERE order_id = 3;\n\n-- 2. Note the newest version number\nDESCRIBE HISTORY workspace.scripts_lab.sales LIMIT 1;\n\n-- 3. Change it, and check\nUPDATE workspace.scripts_lab.sales SET status = 'paid' WHERE order_id = 3;\nSELECT status, count(*) AS orders FROM workspace.scripts_lab.sales GROUP BY status;"
+    },
+    {
+     "source": "%md\n## Undo\nVersion 1 is the table after the duplicates were removed."
+    },
+    {
+     "source": "-- CHANGE the number: the version from step 2\nRESTORE TABLE workspace.scripts_lab.sales TO VERSION AS OF 1;"
+    },
+    {
+     "source": "%md\n## Running total, and days since the last order"
+    },
+    {
+     "source": "SELECT customer, order_date, amount,\n       sum(amount) OVER (PARTITION BY customer ORDER BY order_date\n                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS total_so_far,\n       datediff(order_date, lag(order_date) OVER (PARTITION BY customer ORDER BY order_date)) AS days_since_last\nFROM workspace.scripts_lab.sales\nORDER BY customer, order_date;"
+    },
+    {
+     "source": "%md\n## JSON with a list inside"
+    },
+    {
+     "source": "WITH arrived AS (\n  SELECT '{\"order_id\": 9, \"customer\": {\"name\": \"Eva\", \"city\": \"Reno\"},\n           \"items\": [{\"sku\": \"cup\", \"qty\": 2}, {\"sku\": \"tea\", \"qty\": 1}]}' AS body\n),\ntyped AS (\n  SELECT from_json(body, 'order_id INT, customer STRUCT<name: STRING, city: STRING>,\n                          items ARRAY<STRUCT<sku: STRING, qty: INT>>') AS o\n  FROM arrived\n)\nSELECT o.order_id, o.customer.city AS city, item.sku, item.qty\nFROM typed\nLATERAL VIEW explode(o.items) AS item;"
+    },
+    {
+     "source": "%md\n## Shortcuts"
+    },
+    {
+     "source": "-- Group by every column that isn't summed\nSELECT customer, status, sum(amount) AS total FROM workspace.scripts_lab.sales GROUP BY ALL ORDER BY ALL;\n\n-- All columns, except one\nSELECT * EXCEPT (loaded_at) FROM workspace.scripts_lab.sales;\n\n-- The status of each customer's newest order, without a window function\nSELECT customer, max_by(status, order_date) AS last_status FROM workspace.scripts_lab.sales GROUP BY customer;\n\n-- Count two things in one query\nSELECT count(*) AS orders, count(*) FILTER (WHERE amount >= 60) AS large_orders FROM workspace.scripts_lab.sales;\n\n-- Reuse a name that you made one line above\nSELECT amount * 0.08 AS tax, amount + tax AS with_tax FROM workspace.scripts_lab.sales;\n\n-- One column for each status\nSELECT * FROM (SELECT customer, status, amount FROM workspace.scripts_lab.sales)\nPIVOT (sum(amount) FOR status IN ('paid', 'open'));"
+    },
+    {
+     "source": "%md\n## Build old days again"
+    },
+    {
+     "source": "CREATE TABLE IF NOT EXISTS workspace.scripts_lab.sales_per_day (order_date DATE, orders BIGINT, revenue DECIMAL(12, 2));\n\nINSERT INTO workspace.scripts_lab.sales_per_day\nREPLACE WHERE order_date BETWEEN DATE'2026-03-01' AND DATE'2026-03-04'      -- CHANGE: the days to build again\nSELECT order_date, count(*), sum(amount)\nFROM workspace.scripts_lab.sales\nWHERE order_date BETWEEN DATE'2026-03-01' AND DATE'2026-03-04'              -- the same days\nGROUP BY order_date;\n\nSELECT * FROM workspace.scripts_lab.sales_per_day ORDER BY order_date;"
+    },
+    {
+     "source": "%md\n## Add, fill, rename, and remove a column"
+    },
+    {
+     "source": "-- 1. Add the column. Old rows show NULL\nALTER TABLE workspace.scripts_lab.sales ADD COLUMNS (country STRING COMMENT 'Two letters');\n\n-- 2. Fill the old rows\nUPDATE workspace.scripts_lab.sales SET country = 'US' WHERE country IS NULL;\n\n-- 3. To rename or remove columns, switch on column mapping once for each table\nALTER TABLE workspace.scripts_lab.sales SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name');\nALTER TABLE workspace.scripts_lab.sales RENAME COLUMN country TO country_code;\nALTER TABLE workspace.scripts_lab.sales DROP COLUMN country_code;"
+    },
+    {
+     "source": "%md\n## A test copy"
+    },
+    {
+     "source": "-- For a quick test: a copy that uses the same files. It takes seconds\nCREATE OR REPLACE TABLE workspace.scripts_lab.sales_test SHALLOW CLONE workspace.scripts_lab.sales;\n\n-- Change the copy as much as you like. The original stays as it is\nUPDATE workspace.scripts_lab.sales_test SET customer = concat('customer ', order_id);\n\nSELECT 'original' AS which, min(customer) AS a_name FROM workspace.scripts_lab.sales\nUNION ALL\nSELECT 'test copy', min(customer) FROM workspace.scripts_lab.sales_test;"
+    },
+    {
+     "source": "%md\n## How big are my tables?"
+    },
+    {
+     "source": "%python\nSCHEMA = \"workspace.scripts_lab\"      # CHANGE\n\nrows = []\nfor table in spark.sql(f\"SHOW TABLES IN {SCHEMA}\").where(\"NOT isTemporary\").collect():\n    name = f\"{SCHEMA}.{table.tableName}\"\n    try:\n        d = spark.sql(f\"DESCRIBE DETAIL {name}\").first()\n        h = spark.sql(f\"DESCRIBE HISTORY {name} LIMIT 1\").first()\n        rows.append((table.tableName, spark.table(name).count(), d.numFiles, d.sizeInBytes, h.operation, str(h.timestamp)[:16]))\n    except Exception as error:        # a view has no files, so it lands here\n        rows.append((table.tableName, None, None, None, \"skipped: \" + str(error)[:40], None))\n\nreport = spark.createDataFrame(\n    rows, \"table_name STRING, row_count LONG, files LONG, bytes LONG, last_change STRING, changed_at STRING\")\nreport.orderBy(\"changed_at\").show(100, False)"
+    }
+   ]
+  },
+  "ref": "14 · Everyday scripts"
+ },
+ {
+  "id": "care",
+  "track": "Everyday tasks",
+  "title": "Keep a table fast: OPTIMIZE and VACUUM",
+  "goal": "Join small files, and see which old files can go.",
+  "mins": 10,
+  "query": {
+   "name": "care_table",
+   "sql": "CREATE SCHEMA IF NOT EXISTS workspace.care_lab;\n\nCREATE OR REPLACE TABLE workspace.care_lab.orders (order_id INT, order_date DATE, amount DOUBLE)\nCLUSTER BY (order_date);                          -- keep rows of the same day together\n\nINSERT INTO workspace.care_lab.orders VALUES (1, DATE'2026-03-01', 100);\nINSERT INTO workspace.care_lab.orders VALUES (2, DATE'2026-03-02', 80);\nINSERT INTO workspace.care_lab.orders VALUES (3, DATE'2026-03-03', 60);\n\nDESCRIBE DETAIL workspace.care_lab.orders;        -- numFiles is 3: one for each INSERT\nOPTIMIZE workspace.care_lab.orders;               -- join the small files\nDESCRIBE DETAIL workspace.care_lab.orders;        -- numFiles is 1\n\nVACUUM workspace.care_lab.orders DRY RUN;         -- which old files could be deleted?"
+  },
+  "checks": [
+   {
+    "label": "The table has three rows",
+    "sql": "SELECT count(*) FROM workspace.care_lab.orders",
+    "want": [
+     [
+      3
+     ]
+    ]
+   }
+  ],
+  "ref": "5 · Delta Lake"
+ },
+ {
+  "id": "look-around",
+  "track": "Everyday tasks",
+  "title": "Look around: lineage, failures, slow queries",
+  "goal": "Read the system tables: who uses a table, which jobs failed, and what was slow.",
+  "mins": 10,
+  "notebook": {
+   "name": "look_around",
+   "language": "sql",
+   "cells": [
+    {
+     "source": "-- Which tables have a column like this?\nSELECT table_catalog, table_schema, table_name, column_name, data_type\nFROM system.information_schema.columns\nWHERE column_name ILIKE '%customer%'\nORDER BY ALL;\n\n-- How was this table made?\nSHOW CREATE TABLE workspace.scripts_lab.sales;\n\n-- What read this table in the last 30 days: jobs, notebooks, dashboards?\nSELECT entity_type, entity_id, created_by, max(event_time) AS last_read, count(*) AS reads\nFROM system.access.table_lineage\nWHERE source_table_full_name = 'workspace.scripts_lab.sales'        -- CHANGE\n  AND event_date >= current_date() - INTERVAL 30 DAYS\nGROUP BY ALL\nORDER BY last_read DESC;"
+    },
+    {
+     "source": "%md\n## Runs that didn't succeed"
+    },
+    {
+     "source": "WITH job_names AS (\n  SELECT * EXCEPT (rn) FROM (\n    SELECT workspace_id, job_id, name,\n           row_number() OVER (PARTITION BY workspace_id, job_id ORDER BY change_time DESC) AS rn\n    FROM system.lakeflow.jobs\n  ) WHERE rn = 1\n)\nSELECT n.name, r.run_id, r.result_state, r.termination_code, r.period_end_time AS ended_at\nFROM system.lakeflow.job_run_timeline AS r\nLEFT JOIN job_names AS n USING (workspace_id, job_id)\nWHERE r.period_end_time >= current_timestamp() - INTERVAL 1 DAY      -- CHANGE: how far back\n  AND r.result_state <> 'SUCCEEDED'       -- rows without a result are still running\nORDER BY ended_at DESC;"
+    },
+    {
+     "source": "%md\n## The slowest queries"
+    },
+    {
+     "source": "SELECT statement_id, executed_by, start_time,\n       round(total_duration_ms / 1000, 1) AS seconds, produced_rows, left(statement_text, 60) AS statement\nFROM system.query.history\nWHERE start_time >= current_timestamp() - INTERVAL 1 DAY\nORDER BY total_duration_ms DESC\nLIMIT 20;"
+    }
+   ]
+  },
+  "note": "Only the columns that these queries need are simulated. Cost tables (system.billing) aren't.",
+  "ref": "14 · Look around",
+  "needs": {
+   "lesson": "everyday",
+   "why": "It makes the table that you look at here.",
+   "have": [
+    "workspace.scripts_lab.sales"
+   ]
+  }
+ },
+ {
+  "id": "exercises",
+  "track": "Everyday tasks",
+  "title": "Eight exercises",
+  "goal": "Joins that lose rows, joins that repeat rows, missing days, and a mistake to undo.",
+  "mins": 45,
+  "checks": [
+   {
+    "label": "6 orders, $335 in total (exercise 7)",
+    "sql": "SELECT count(*), sum(amount) FROM workspace.practice.orders",
+    "want": [
+     [
+      6,
+      "335.00"
+     ]
+    ]
+   },
+   {
+    "label": "The mistake is repaired (exercise 8)",
+    "sql": "SELECT status, count(*) FROM workspace.practice.orders GROUP BY status ORDER BY status",
+    "want": [
+     [
+      "cancelled",
+      1
+     ],
+     [
+      "paid",
+      5
+     ]
+    ]
+   }
+  ],
+  "notebook": [
+   {
+    "name": "exercises",
+    "language": "sql",
+    "cells": [
+     {
+      "source": "%md\n# Eight exercises\nTry each one first. The solutions are in the notebook `exercises_solutions`."
+     },
+     {
+      "source": "CREATE SCHEMA IF NOT EXISTS workspace.practice;\n\nCREATE OR REPLACE TABLE workspace.practice.customers AS\nSELECT * FROM VALUES (1, 'Ana', 'Boston'), (2, 'Ben', 'Austin'), (3, 'Cy', 'Boston'), (4, 'Dee', 'Reno')\n  AS c(customer_id, name, city);\n\nCREATE OR REPLACE TABLE workspace.practice.orders AS\nSELECT * FROM VALUES\n  (101, 1, DATE'2026-03-01', 100.00, 'paid'),\n  (102, 2, DATE'2026-03-01',  80.00, 'paid'),\n  (103, 1, DATE'2026-03-03',  40.00, 'cancelled'),\n  (104, 3, DATE'2026-03-03',  60.00, 'paid'),\n  (105, 9, DATE'2026-03-05',  30.00, 'paid')        -- nobody knows customer 9\n  AS o(order_id, customer_id, order_date, amount, status);\n\nCREATE OR REPLACE TABLE workspace.practice.payments AS\nSELECT * FROM VALUES (101, 60.00), (101, 40.00), (102, 80.00), (104, 50.00), (105, 30.00)\n  AS p(order_id, paid);"
+     },
+     {
+      "source": "%md\n## **1. Sales by city.** Add up the paid orders for each city. The total must be $270.\n\n*Hint: which join keeps every order?*"
+     },
+     {
+      "source": "-- your query"
+     },
+     {
+      "source": "%md\n## **2. Who never ordered?** List the customers without any order."
+     },
+     {
+      "source": "-- your query"
+     },
+     {
+      "source": "%md\n## **3. Clean three messy amounts.** Turn `' 80 '`, `'1,200.50'`, and `'n/a'` into numbers. The query must not stop."
+     },
+     {
+      "source": "SELECT amount AS as_it_came\nFROM VALUES (' 80 '), ('1,200.50'), ('n/a') AS t(amount);"
+     },
+     {
+      "source": "%md\n## **4. The newest status of each order.**\n\n`VALUES (1, 'open', 10), (1, 'paid', 12), (2, 'open', 11), (1, 'sent', 15) AS e(order_id, status, changed_at)`"
+     },
+     {
+      "source": "-- your query"
+     },
+     {
+      "source": "%md\n## **5. Find the bug.** The paid orders add up to $270. This query says $370. Why?"
+     },
+     {
+      "source": "-- It should be 270, but it says 370. Why?\nSELECT sum(o.amount) AS sales\nFROM workspace.practice.orders AS o\nJOIN workspace.practice.payments AS p ON p.order_id = o.order_id\nWHERE o.status = 'paid';"
+     },
+     {
+      "source": "%md\n## **6. Show the days without sales, too.** March 1 to March 5, with 0 for the empty days."
+     },
+     {
+      "source": "-- your query"
+     },
+     {
+      "source": "%md\n## **7. Load a change, twice.** Order 102 now costs $85, and order 106 is new (customer 4, March 6, $20, paid). A second run must change nothing."
+     },
+     {
+      "source": "-- your query"
+     },
+     {
+      "source": "%md\n## **8. Break it, and bring it back.** Run this mistake, and then repair the table."
+     },
+     {
+      "source": "UPDATE workspace.practice.orders SET status = 'cancelled';      -- oh no: the WHERE is missing\n\nDESCRIBE HISTORY workspace.practice.orders;"
+     }
+    ]
+   },
+   {
+    "name": "exercises_solutions",
+    "language": "sql",
+    "cells": [
+     {
+      "source": "%md\n# Solutions"
+     },
+     {
+      "source": "%md\n## Exercise 1"
+     },
+     {
+      "source": "SELECT coalesce(c.city, 'unknown') AS city, sum(o.amount) AS sales\nFROM workspace.practice.orders AS o\nLEFT JOIN workspace.practice.customers AS c ON c.customer_id = o.customer_id\nWHERE o.status = 'paid'\nGROUP BY ALL\nORDER BY sales DESC;"
+     },
+     {
+      "source": "%md\n## Exercise 2"
+     },
+     {
+      "source": "SELECT c.name\nFROM workspace.practice.customers AS c\nLEFT ANTI JOIN workspace.practice.orders AS o ON o.customer_id = c.customer_id;"
+     },
+     {
+      "source": "%md\n## Exercise 3"
+     },
+     {
+      "source": "SELECT try_cast(replace(trim(amount), ',', '') AS DECIMAL(10, 2)) AS amount, amount AS as_it_came\nFROM VALUES (' 80 '), ('1,200.50'), ('n/a') AS t(amount);"
+     },
+     {
+      "source": "%md\n## Exercise 4"
+     },
+     {
+      "source": "SELECT order_id, status\nFROM (\n  SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY changed_at DESC) AS rn\n  FROM VALUES (1, 'open', 10), (1, 'paid', 12), (2, 'open', 11), (1, 'sent', 15)\n    AS e(order_id, status, changed_at)\n)\nWHERE rn = 1\nORDER BY order_id;"
+     },
+     {
+      "source": "%md\n## Exercise 5"
+     },
+     {
+      "source": "WITH paid AS (                       -- first, one row for each order\n  SELECT order_id, sum(paid) AS paid\n  FROM workspace.practice.payments\n  GROUP BY order_id\n)\nSELECT sum(o.amount) AS sales, sum(p.paid) AS paid, sum(o.amount - p.paid) AS still_open\nFROM workspace.practice.orders AS o\nLEFT JOIN paid AS p ON p.order_id = o.order_id\nWHERE o.status = 'paid';"
+     },
+     {
+      "source": "%md\n## Exercise 6"
+     },
+     {
+      "source": "SELECT d.day, coalesce(sum(o.amount), 0) AS sales\nFROM (SELECT explode(sequence(DATE'2026-03-01', DATE'2026-03-05')) AS day) AS d\nLEFT JOIN workspace.practice.orders AS o ON o.order_date = d.day AND o.status = 'paid'\nGROUP BY d.day\nORDER BY d.day;"
+     },
+     {
+      "source": "%md\n## Exercise 7"
+     },
+     {
+      "source": "MERGE INTO workspace.practice.orders AS t\nUSING (SELECT * FROM VALUES\n         (102, 2, DATE'2026-03-01', 85.00, 'paid'),       -- a correction\n         (106, 4, DATE'2026-03-06', 20.00, 'paid')        -- a new order\n       AS n(order_id, customer_id, order_date, amount, status)) AS s\nON t.order_id = s.order_id\nWHEN MATCHED THEN UPDATE SET *\nWHEN NOT MATCHED THEN INSERT *;\n\nSELECT count(*) AS orders, sum(amount) AS total FROM workspace.practice.orders;"
+     },
+     {
+      "source": "%md\n## Exercise 8"
+     },
+     {
+      "source": "DESCRIBE HISTORY workspace.practice.orders;                     -- find the version before the UPDATE\n\nRESTORE TABLE workspace.practice.orders TO VERSION AS OF 2;     -- CHANGE: your number\n\nSELECT status, count(*) AS orders FROM workspace.practice.orders GROUP BY status;"
+     }
+    ]
+   }
+  ],
+  "ref": "16 · Practice"
+ },
+ {
+  "id": "ps-lazy",
+  "track": "PySpark",
+  "title": "How Spark works: lazy plans and partitions",
+  "goal": "See when Spark really begins to work, and how it divides the work.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_lazy",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\nRun the cells one by one, and watch how long each one takes."
+    },
+    {
+     "source": "numbers = spark.range(5_000_000)                # a plan for 5 million rows\ndigits = numbers.groupBy((numbers.id % 10).alias(\"digit\")).count()\nprint(\"Nothing was calculated yet\")"
+    },
+    {
+     "source": "display(digits.orderBy(\"digit\"))                 # now Spark does the work"
+    },
+    {
+     "source": "digits.explain()                                 # Exchange = rows move between tasks: a shuffle"
+    },
+    {
+     "source": "from pyspark.sql import functions as F\n\nprint(\"Partitions:\", numbers.rdd.getNumPartitions())\ndisplay(numbers.groupBy(F.spark_partition_id().alias(\"partition\")).count().orderBy(\"partition\"))"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 1 and 2"
+ },
+ {
+  "id": "ps-clean",
+  "track": "PySpark",
+  "title": "Select, filter, and clean",
+  "goal": "The DataFrame steps that you use every day.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_clean",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\nThe six orders have mistakes on purpose: spaces and capitals, a missing amount, and an unknown customer."
+    },
+    {
+     "source": "from decimal import Decimal\nfrom pyspark.sql import SparkSession, Window, functions as F\n\nif \"spark\" not in globals():\n    # Local Jupyter only. Databricks and spark-submit provide the session.\n    spark = (\n        SparkSession.builder.master(\"local[2]\")        # two local worker threads\n        .appName(\"pyspark-guide\")\n        .config(\"spark.sql.shuffle.partitions\", \"4\")   # default 200 is too many for six rows\n        .getOrCreate()\n    )\n\norders = spark.createDataFrame(\n    [\n        (101, 1, \"2025-03-01\", Decimal(\"120.00\"), \" PAID \", 1),\n        (102, 2, \"2025-03-02\", Decimal(\"75.50\"), \"paid\", 1),\n        (103, 1, \"2025-03-03\", Decimal(\"30.00\"), \"refund\", 1),\n        (104, 3, \"2025-04-01\", None, None, 1),\n        (105, 99, \"2025-04-02\", Decimal(\"40.00\"), \"pending\", 1),\n        (106, None, \"2025-04-03\", Decimal(\"10.00\"), \"paid\", 1),\n    ],\n    \"order_id INT, customer_id INT, order_date STRING, \"\n    \"amount DECIMAL(10,2), status STRING, source_seq INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ncustomers = spark.createDataFrame(\n    [(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\"), (4, \"Noor\", \"North\")],\n    \"customer_id INT, customer_name STRING, region STRING\",\n)\n\nprint(spark.version)\norders.orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "%md\n## Select and filter"
+    },
+    {
+     "source": "(\n    orders.where((F.col(\"customer_id\").isin(1, 2)) & (F.col(\"amount\") >= 50))\n    .select(\"order_id\", F.col(\"amount\").alias(\"order_amount\"))\n    .orderBy(F.col(\"order_amount\").desc(), \"order_id\")\n    .limit(3)\n    .show()\n)\n\n# The same filter written as a SQL expression string:\norders.where(\"customer_id IN (1, 2) AND amount >= 50\").show()"
+    },
+    {
+     "source": "%md\n## Clean and derive"
+    },
+    {
+     "source": "clean = (\n    orders.withColumn(\"status\", F.lower(F.trim(\"status\")))\n    .fillna({\"status\": \"unknown\"})\n    .withColumn(\n        \"amount_band\",\n        F.when(F.col(\"amount\").isNull(), \"missing\")\n         .when(F.col(\"amount\") >= 100, \"high\")\n         .otherwise(\"standard\"),\n    )\n)\nclean.withColumnRenamed(\"status\", \"order_status\").drop(\"source_seq\").show()\n\n# COALESCE: first non-NULL value\norders.select(\"order_id\", F.coalesce(\"amount\", F.lit(0)).alias(\"amount_or_zero\")).show()"
+    },
+    {
+     "source": "%md\n## try_cast and date ranges"
+    },
+    {
+     "source": "raw_amounts = spark.createDataFrame([(\"120.00\",), (\"abc\",), (None,)], [\"amount_text\"])\ntyped = raw_amounts.withColumn(\"amount\", F.expr(\"try_cast(amount_text AS DECIMAL(10,2))\"))\ntyped.show()\ntyped.filter(F.col(\"amount_text\").isNotNull() & F.col(\"amount\").isNull()).show()  # rejects\n\norders.where(\n    (F.col(\"order_date\") >= F.lit(\"2025-03-01\").cast(\"date\")) &\n    (F.col(\"order_date\") < F.lit(\"2025-04-01\").cast(\"date\"))\n).withColumn(\"month_end\", F.last_day(\"order_date\")).show()"
+    },
+    {
+     "source": "%md\n## Append by column name"
+    },
+    {
+     "source": "first = orders.select(\"order_id\", \"amount\")\nsecond = orders.filter(F.col(\"order_id\") == 101).select(\"amount\", \"order_id\")\nfirst.unionByName(second).orderBy(\"order_id\").show()\n\npartial = orders.filter(F.col(\"order_id\") == 105).select(\"order_id\")\nfirst.unionByName(partial, allowMissingColumns=True).orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "%md\n## JSON and arrays"
+    },
+    {
+     "source": "events = spark.createDataFrame(\n    [(101, '{\"items\":[{\"sku\":\"A\",\"qty\":2},{\"sku\":\"B\",\"qty\":1}]}'),\n     (102, '{\"items\":[]}')],\n    \"order_id INT, payload STRING\",\n)\nparsed = events.withColumn(\n    \"event\", F.from_json(\"payload\", \"STRUCT<items:ARRAY<STRUCT<sku:STRING,qty:INT>>>\")\n)\n(\n    parsed.select(\"order_id\", F.explode_outer(\"event.items\").alias(\"item\"))\n    .select(\"order_id\", \"item.sku\", \"item.qty\")\n    .orderBy(\"order_id\", \"sku\")\n    .show()\n)\n\n# Work on an array without exploding it (higher-order functions)\nparsed.select(\n    \"order_id\",\n    F.size(\"event.items\").alias(\"line_count\"),\n    F.aggregate(\"event.items\", F.lit(0), lambda acc, x: acc + x[\"qty\"]).alias(\"total_qty\"),\n).show()"
+    },
+    {
+     "source": "%md\n## SQL and Python together"
+    },
+    {
+     "source": "orders.createOrReplaceTempView(\"guide_orders\")\ncustomers.createOrReplaceTempView(\"guide_customers\")\n\nrevenue = spark.sql(\"\"\"\n    SELECT c.region, SUM(o.amount) AS revenue\n    FROM guide_orders AS o\n    JOIN guide_customers AS c USING (customer_id)\n    WHERE LOWER(TRIM(o.status)) = 'paid'\n    GROUP BY c.region\n    ORDER BY c.region\n\"\"\")\nrevenue.show()\n\n# Mix freely: continue in Python on the SQL result\nrevenue.withColumn(\"revenue_k\", F.round(F.col(\"revenue\") / 1000, 2)).show()"
+    },
+    {
+     "source": "# Values: named parameter markers\nspark.sql(\n    \"SELECT order_id, amount FROM guide_orders WHERE amount >= :min_amount ORDER BY order_id\",\n    args={\"min_amount\": 50},\n).show()\n\n# DataFrames: {name} placeholders filled from keyword arguments\nspark.sql(\"SELECT status, COUNT(*) AS n FROM {src} GROUP BY status\", src=orders).show()\n\n# Table names cannot be parameter markers; use IDENTIFIER() instead\nspark.sql(\"SELECT COUNT(*) FROM IDENTIFIER(:tbl)\", args={\"tbl\": \"guide_orders\"}).show()"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 4 and 5"
+ },
+ {
+  "id": "ps-sql",
+  "track": "PySpark",
+  "title": "SQL and PySpark together",
+  "goal": "Say the same thing in both languages, and pass values in safely.",
+  "mins": 20,
+  "ref": "PySpark guide · 5, and guide · 4",
+  "notebook": {
+   "name": "pyspark_and_sql",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F\nfrom pyspark.sql.window import Window\n\norders = spark.createDataFrame(\n    [(101, 1, \"paid\", 120.0), (102, 2, \"paid\", 75.0), (103, 1, \"new\", 30.0),\n     (104, 2, \"cancelled\", 60.0), (105, 1, \"paid\", 55.0), (106, None, \"paid\", 10.0)],\n    \"order_id INT, customer_id INT, status STRING, amount DOUBLE\")\ncustomers = spark.createDataFrame([(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\")],\n    \"customer_id INT, name STRING, region STRING\")\norders.createOrReplaceTempView(\"v_orders\")\ncustomers.createOrReplaceTempView(\"v_customers\")\ndisplay(orders)"
+    },
+    {
+     "source": "in_sql = spark.sql('''\n    SELECT c.region, count(*) AS orders, sum(o.amount) AS revenue\n    FROM v_orders o\n    JOIN v_customers c USING (customer_id)\n    WHERE o.status = 'paid'\n    GROUP BY c.region\n    ORDER BY c.region''')\n\nin_python = (orders.join(customers, \"customer_id\")\n    .where(F.col(\"status\") == \"paid\")\n    .groupBy(\"region\").agg(F.count(\"*\").alias(\"orders\"), F.sum(\"amount\").alias(\"revenue\"))\n    .orderBy(\"region\"))\n\nin_sql.show()\nin_python.show()\nprint(\"Same result:\", in_sql.collect() == in_python.collect())"
+    },
+    {
+     "source": "typed_by_user = \"x' OR '1'='1\"\nglued = spark.sql(f\"SELECT * FROM v_orders WHERE status = '{typed_by_user}'\")           # never do this\nsafe = spark.sql(\"SELECT * FROM v_orders WHERE status = :status\", args={\"status\": typed_by_user})\nprint(\"Glued together:\", glued.count(), \"orders\")\nprint(\"With args:     \", safe.count(), \"orders\")\nprint(\"A name:        \", spark.sql(\"SELECT count(*) FROM IDENTIFIER(:t)\", args={\"t\": \"v_orders\"}).first()[0], \"orders\")"
+    },
+    {
+     "source": "events = spark.createDataFrame(\n    [(101, '{\"items\":[{\"sku\":\"A\",\"qty\":2},{\"sku\":\"B\",\"qty\":1}]}'), (102, '{\"items\":[]}')], \"order_id INT, payload STRING\")\nitems = events.select(\"order_id\", F.from_json(\"payload\", \"items ARRAY<STRUCT<sku: STRING, qty: INT>>\")[\"items\"].alias(\"items\"))\ndisplay(items.select(\"order_id\", F.size(\"items\").alias(\"lines\"),\n    F.aggregate(\"items\", F.lit(0), lambda total, x: total + x[\"qty\"]).alias(\"total_qty\")))"
+    },
+    {
+     "source": "scores = spark.createDataFrame([(\"Ana\", 90), (\"Ben\", 80), (\"Cho\", 80), (\"Dev\", 70)], \"name STRING, points INT\")\nbest_first = Window.orderBy(F.desc(\"points\"))\ndisplay(scores.select(\"name\", \"points\",\n    F.row_number().over(Window.orderBy(F.desc(\"points\"), \"name\")).alias(\"row_number\"),\n    F.rank().over(best_first).alias(\"rank\"),\n    F.dense_rank().over(best_first).alias(\"dense_rank\")).orderBy(\"row_number\"))"
+    }
+   ]
+  }
+ },
+ {
+  "id": "ps-files",
+  "track": "PySpark",
+  "title": "Read and write files",
+  "goal": "CSV, JSON, and Parquet in a volume, with bad rows set aside.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_files",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.pyspark_lab;\nCREATE VOLUME IF NOT EXISTS workspace.pyspark_lab.files;"
+    },
+    {
+     "source": "%md\nThe six orders have mistakes on purpose: spaces and capitals, a missing amount, and an unknown customer."
+    },
+    {
+     "source": "from decimal import Decimal\nfrom pyspark.sql import SparkSession, Window, functions as F\n\nif \"spark\" not in globals():\n    # Local Jupyter only. Databricks and spark-submit provide the session.\n    spark = (\n        SparkSession.builder.master(\"local[2]\")        # two local worker threads\n        .appName(\"pyspark-guide\")\n        .config(\"spark.sql.shuffle.partitions\", \"4\")   # default 200 is too many for six rows\n        .getOrCreate()\n    )\n\norders = spark.createDataFrame(\n    [\n        (101, 1, \"2025-03-01\", Decimal(\"120.00\"), \" PAID \", 1),\n        (102, 2, \"2025-03-02\", Decimal(\"75.50\"), \"paid\", 1),\n        (103, 1, \"2025-03-03\", Decimal(\"30.00\"), \"refund\", 1),\n        (104, 3, \"2025-04-01\", None, None, 1),\n        (105, 99, \"2025-04-02\", Decimal(\"40.00\"), \"pending\", 1),\n        (106, None, \"2025-04-03\", Decimal(\"10.00\"), \"paid\", 1),\n    ],\n    \"order_id INT, customer_id INT, order_date STRING, \"\n    \"amount DECIMAL(10,2), status STRING, source_seq INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ncustomers = spark.createDataFrame(\n    [(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\"), (4, \"Noor\", \"North\")],\n    \"customer_id INT, customer_name STRING, region STRING\",\n)\n\nprint(spark.version)\norders.orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "from pathlib import Path\nfrom uuid import uuid4\n\nlab_volume = \"/Volumes/workspace/pyspark_lab/files\"\nif lab_volume:\n    lab_root = f\"{lab_volume.rstrip('/')}/pyspark-guide-{uuid4().hex}\"\nelse:\n    lab_folder = Path.home() / \"pyspark-lab\"\n    lab_folder.mkdir(parents=True, exist_ok=True)\n    lab_root = lab_folder.as_uri()\n\ncsv_path = f\"{lab_root}/orders_csv\"\njson_path = f\"{lab_root}/orders_json\"\nparquet_path = f\"{lab_root}/orders_parquet\"\n\norders.write.mode(\"overwrite\").option(\"header\", True).csv(csv_path)\norders.write.mode(\"overwrite\").json(json_path)\norders.write.mode(\"overwrite\").parquet(parquet_path)\nprint(lab_root)"
+    },
+    {
+     "source": "csv_orders = spark.read.schema(orders.schema).option(\"header\", True).csv(csv_path)\njson_orders = spark.read.schema(orders.schema).json(json_path)\nparquet_orders = spark.read.parquet(parquet_path)\n\ncsv_orders.show(3)\njson_orders.printSchema()\nparquet_orders.select(\"order_id\", \"amount\").show(3)\n\n# A schema can also be a DDL string, which SQL developers find easier to read:\n# spark.read.schema(\"order_id INT, amount DECIMAL(10,2)\").csv(path)"
+    },
+    {
+     "source": "%md\n## Set bad rows aside"
+    },
+    {
+     "source": "bad_csv = f\"{lab_root}/orders_with_bad_rows\"\nspark.createDataFrame(\n    [(\"101\", \"2025-03-01\", \"120.00\"), (\"102\", \"not-a-date\", \"abc\"), (\"103\", \"2025-03-03\", \"30.00\")],\n    \"order_id STRING, order_date STRING, amount STRING\",\n).write.mode(\"overwrite\").option(\"header\", True).csv(bad_csv)\n\nraw = (\n    spark.read.schema(\"order_id INT, order_date DATE, amount DECIMAL(10,2), _corrupt STRING\")\n    .option(\"header\", True)\n    .option(\"mode\", \"PERMISSIVE\")\n    .option(\"columnNameOfCorruptRecord\", \"_corrupt\")\n    .csv(bad_csv)\n)\ngood = raw.where(F.col(\"_corrupt\").isNull()).drop(\"_corrupt\")\nrejects = raw.where(F.col(\"_corrupt\").isNotNull())        # keep every column: see the warning below\ngood.show()\nrejects.show(truncate=False)"
+    },
+    {
+     "source": "%md\n## One folder for each month"
+    },
+    {
+     "source": "partitioned_path = f\"{lab_root}/orders_by_month\"\n\nby_month = orders.withColumn(\"order_month\", F.date_format(\"order_date\", \"yyyy-MM\"))\n(\n    by_month.write.mode(\"overwrite\")\n    .partitionBy(\"order_month\")\n    .parquet(partitioned_path)\n)\n\nmarch = spark.read.parquet(partitioned_path).where(F.col(\"order_month\") == \"2025-03\")\nmarch.select(\"order_id\", \"order_month\").orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "%md\n## Which file did a row come from?"
+    },
+    {
+     "source": "parquet_with_source = spark.read.parquet(parquet_path).select(\n    \"order_id\",\n    F.col(\"_metadata.file_name\").alias(\"source_file\"),\n    F.col(\"_metadata.file_path\").alias(\"source_path\"),\n)\nparquet_with_source.where(F.col(\"order_id\") == 101).show(truncate=False)\n\ncsv_with_source = (\n    spark.read.schema(orders.schema).option(\"header\", True).csv(csv_path)\n    .select(\"order_id\", F.col(\"_metadata.file_path\").alias(\"source_path\"))\n)\ncsv_with_source.groupBy(\"source_path\").count().show(10, truncate=False)"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 3"
+ },
+ {
+  "id": "ps-joins",
+  "track": "PySpark",
+  "title": "Joins, groups, and windows",
+  "goal": "Join types, the grain check, pivot, the newest row, and a running total.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_joins_windows",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\nThe six orders have mistakes on purpose: spaces and capitals, a missing amount, and an unknown customer."
+    },
+    {
+     "source": "from decimal import Decimal\nfrom pyspark.sql import SparkSession, Window, functions as F\n\nif \"spark\" not in globals():\n    # Local Jupyter only. Databricks and spark-submit provide the session.\n    spark = (\n        SparkSession.builder.master(\"local[2]\")        # two local worker threads\n        .appName(\"pyspark-guide\")\n        .config(\"spark.sql.shuffle.partitions\", \"4\")   # default 200 is too many for six rows\n        .getOrCreate()\n    )\n\norders = spark.createDataFrame(\n    [\n        (101, 1, \"2025-03-01\", Decimal(\"120.00\"), \" PAID \", 1),\n        (102, 2, \"2025-03-02\", Decimal(\"75.50\"), \"paid\", 1),\n        (103, 1, \"2025-03-03\", Decimal(\"30.00\"), \"refund\", 1),\n        (104, 3, \"2025-04-01\", None, None, 1),\n        (105, 99, \"2025-04-02\", Decimal(\"40.00\"), \"pending\", 1),\n        (106, None, \"2025-04-03\", Decimal(\"10.00\"), \"paid\", 1),\n    ],\n    \"order_id INT, customer_id INT, order_date STRING, \"\n    \"amount DECIMAL(10,2), status STRING, source_seq INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ncustomers = spark.createDataFrame(\n    [(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\"), (4, \"Noor\", \"North\")],\n    \"customer_id INT, customer_name STRING, region STRING\",\n)\n\nprint(spark.version)\norders.orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "%md\n## Join types"
+    },
+    {
+     "source": "orders.join(customers, \"customer_id\", \"inner\").select(\"order_id\", \"customer_name\").show()\norders.join(customers, \"customer_id\", \"left\").select(\"order_id\", \"customer_name\").show()\n\nmatched = orders.join(customers, \"customer_id\", \"left_semi\")\nunmatched = orders.join(customers, \"customer_id\", \"left_anti\")\nprint(\"Matched:\", matched.count())\nunmatched.select(\"order_id\", \"customer_id\").orderBy(\"order_id\").show()   # 105 and 106"
+    },
+    {
+     "source": "%md\n## Alias both sides, and check the grain"
+    },
+    {
+     "source": "joined = orders.alias(\"o\").join(\n    customers.alias(\"c\"),\n    F.col(\"o.customer_id\") == F.col(\"c.customer_id\"),\n    \"left\",\n)\njoined.select(\"o.order_id\", \"o.customer_id\", \"c.region\").show()\n\n# Grain check: the lookup side should have one row per key\ndupes = customers.groupBy(\"customer_id\").count().where(\"count > 1\")\nassert dupes.isEmpty(), \"customers has duplicate customer_id values\"\nprint(\"rows before:\", orders.count(), \"after:\", joined.count())"
+    },
+    {
+     "source": "%md\n## Group and pivot"
+    },
+    {
+     "source": "totals = orders.groupBy(F.trunc(\"order_date\", \"month\").alias(\"month\")).agg(\n    F.count(\"*\").alias(\"orders\"),\n    F.count(\"amount\").alias(\"known_amounts\"),       # COUNT(col) skips NULLs\n    F.sum(\"amount\").alias(\"amount_total\"),\n)\ntotals.orderBy(\"month\").show()\n\n(\n    orders.withColumn(\"status\", F.lower(F.trim(\"status\")))\n    .groupBy(\"customer_id\")\n    .pivot(\"status\", [\"paid\", \"pending\", \"refund\"])  # list values: one pass, stable columns\n    .agg(F.sum(\"amount\"))\n    .show()\n)"
+    },
+    {
+     "source": "%md\n## The latest row, and a running total"
+    },
+    {
+     "source": "updates = orders.unionByName(\n    orders.filter(F.col(\"order_id\") == 101)\n          .withColumn(\"source_seq\", F.lit(2))\n          .withColumn(\"amount\", F.lit(135).cast(\"decimal(10,2)\"))\n)\nlatest_order = Window.partitionBy(\"order_id\").orderBy(F.col(\"source_seq\").desc())\nlatest = (\n    updates.withColumn(\"rn\", F.row_number().over(latest_order))\n    .where(F.col(\"rn\") == 1)\n    .drop(\"rn\")\n)\nlatest.filter(F.col(\"order_id\") == 101).show()     # amount 135.00\n\nrunning = (\n    Window.partitionBy(\"customer_id\").orderBy(\"order_date\", \"order_id\")\n    .rowsBetween(Window.unboundedPreceding, Window.currentRow)\n)\norders.withColumn(\"running_amount\", F.sum(\"amount\").over(running)).show()"
+    },
+    {
+     "source": "%md\n## Duplicates"
+    },
+    {
+     "source": "duplicates = orders.unionByName(orders.filter(F.col(\"order_id\") == 101))\nprint(\"Before:\", duplicates.count())\nprint(\"After:\", duplicates.distinct().count())\nduplicates.agg(F.countDistinct(\"order_id\").alias(\"unique_orders\")).show()"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 6 and 7"
+ },
+ {
+  "id": "ps-delta",
+  "track": "PySpark",
+  "title": "Delta tables from PySpark",
+  "goal": "Create, MERGE, replace a month, travel in time, add a column, and read the change feed.",
+  "mins": 20,
+  "notebook": {
+   "name": "pyspark_delta",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.pyspark_lab;"
+    },
+    {
+     "source": "%md\nThe six orders have mistakes on purpose: spaces and capitals, a missing amount, and an unknown customer."
+    },
+    {
+     "source": "from decimal import Decimal\nfrom pyspark.sql import SparkSession, Window, functions as F\n\nif \"spark\" not in globals():\n    # Local Jupyter only. Databricks and spark-submit provide the session.\n    spark = (\n        SparkSession.builder.master(\"local[2]\")        # two local worker threads\n        .appName(\"pyspark-guide\")\n        .config(\"spark.sql.shuffle.partitions\", \"4\")   # default 200 is too many for six rows\n        .getOrCreate()\n    )\n\norders = spark.createDataFrame(\n    [\n        (101, 1, \"2025-03-01\", Decimal(\"120.00\"), \" PAID \", 1),\n        (102, 2, \"2025-03-02\", Decimal(\"75.50\"), \"paid\", 1),\n        (103, 1, \"2025-03-03\", Decimal(\"30.00\"), \"refund\", 1),\n        (104, 3, \"2025-04-01\", None, None, 1),\n        (105, 99, \"2025-04-02\", Decimal(\"40.00\"), \"pending\", 1),\n        (106, None, \"2025-04-03\", Decimal(\"10.00\"), \"paid\", 1),\n    ],\n    \"order_id INT, customer_id INT, order_date STRING, \"\n    \"amount DECIMAL(10,2), status STRING, source_seq INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ncustomers = spark.createDataFrame(\n    [(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\"), (4, \"Noor\", \"North\")],\n    \"customer_id INT, customer_name STRING, region STRING\",\n)\n\nprint(spark.version)\norders.orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "from uuid import uuid4\n\ndelta_schema = \"workspace.pyspark_lab\"\ndelta_table = f\"{delta_schema}.guide_orders_{uuid4().hex[:8]}\"\n\norders.write.format(\"delta\").mode(\"errorifexists\").saveAsTable(delta_table)\n\nspark.table(delta_table).select(\"order_id\", \"order_date\", \"amount\").show()\nspark.sql(f\"DESCRIBE DETAIL {delta_table}\").select(\"format\", \"numFiles\", \"sizeInBytes\").show()\nprint(delta_table)"
+    },
+    {
+     "source": "%md\n## MERGE with a guard on the sequence"
+    },
+    {
+     "source": "changed = (\n    orders.where(F.col(\"order_id\") == 101)\n    .withColumn(\"amount\", F.lit(135).cast(\"decimal(10,2)\"))\n    .withColumn(\"source_seq\", F.lit(2))\n)\ninserted = orders.where(F.col(\"order_id\") == 106).withColumn(\"order_id\", F.lit(108))\n\nchanged.unionByName(inserted).createOrReplaceTempView(\"delta_lab_changes\")\nspark.sql(f\"\"\"\n    MERGE INTO {delta_table} AS target\n    USING delta_lab_changes AS source\n    ON target.order_id = source.order_id\n    WHEN MATCHED AND source.source_seq > target.source_seq THEN UPDATE SET *\n    WHEN NOT MATCHED THEN INSERT *\n\"\"\")\nspark.table(delta_table).where(\"order_id IN (101, 108)\").orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "%md\n## The same with the DeltaTable API. A second run changes nothing"
+    },
+    {
+     "source": "from delta.tables import DeltaTable\n\nsource = changed.unionByName(inserted)\n(\n    DeltaTable.forName(spark, delta_table).alias(\"target\")\n    .merge(source.alias(\"source\"), \"target.order_id = source.order_id\")\n    .whenMatchedUpdateAll(condition=\"source.source_seq > target.source_seq\")\n    .whenNotMatchedInsertAll()\n    .execute()\n)"
+    },
+    {
+     "source": "%md\n## Replace one month"
+    },
+    {
+     "source": "april = \"order_date >= DATE '2025-04-01' AND order_date < DATE '2025-05-01'\"\ncorrected_april = orders.where(april).withColumn(\"status\", F.lower(F.trim(\"status\")))\nassert not corrected_april.isEmpty(), \"Expected a complete April delivery\"\n\n(\n    corrected_april.write.format(\"delta\").mode(\"overwrite\")\n    .option(\"replaceWhere\", april)\n    .saveAsTable(delta_table)\n)\nspark.table(delta_table).groupBy(F.date_format(\"order_date\", \"yyyy-MM\").alias(\"month\")).count().show()"
+    },
+    {
+     "source": "%md\n## History and time travel"
+    },
+    {
+     "source": "spark.sql(f\"DESCRIBE HISTORY {delta_table}\").select(\n    \"version\", \"timestamp\", \"operation\", \"operationMetrics\"\n).show(10, truncate=False)\n\noriginal = spark.read.option(\"versionAsOf\", 0).table(delta_table)   # or timestampAsOf\noriginal.where(\"order_id = 101\").select(\"order_id\", \"amount\").show()\nspark.table(delta_table).where(\"order_id = 101\").select(\"order_id\", \"amount\").show()\n\n# Roll back. RESTORE creates a new version; streaming readers see it as new changes.\n# spark.sql(f\"RESTORE TABLE {delta_table} TO VERSION AS OF 0\").show()"
+    },
+    {
+     "source": "%md\n## A new column"
+    },
+    {
+     "source": "with_channel = (\n    orders.where(\"order_id = 106\")\n    .withColumn(\"order_id\", F.lit(109))\n    .withColumn(\"sales_channel\", F.lit(\"web\"))\n)\n(\n    with_channel.write.format(\"delta\").mode(\"append\")\n    .option(\"mergeSchema\", \"true\")\n    .saveAsTable(delta_table)\n)\nspark.table(delta_table).where(\"order_id IN (101, 109)\").select(\"order_id\", \"sales_channel\").show()"
+    },
+    {
+     "source": "%md\n## Change Data Feed"
+    },
+    {
+     "source": "spark.sql(f\"ALTER TABLE {delta_table} SET TBLPROPERTIES (delta.enableChangeDataFeed = true)\")\nspark.sql(f\"UPDATE {delta_table} SET amount = amount + 1 WHERE order_id = 101\").collect()\n\nchange_version = spark.sql(f\"DESCRIBE HISTORY {delta_table} LIMIT 1\").first()[\"version\"]\nchanges = (\n    spark.read.option(\"readChangeFeed\", \"true\")\n    .option(\"startingVersion\", change_version)\n    .option(\"endingVersion\", change_version)\n    .table(delta_table)\n)\nchanges.select(\"order_id\", \"amount\", \"_change_type\", \"_commit_version\").show()"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 9"
+ },
+ {
+  "id": "ps-scd",
+  "track": "PySpark",
+  "title": "SCD1 and SCD2 as functions",
+  "goal": "The two kinds of history, written once for every table.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_scd",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.pyspark_lab;"
+    },
+    {
+     "source": "%md\nThe six orders have mistakes on purpose: spaces and capitals, a missing amount, and an unknown customer."
+    },
+    {
+     "source": "from decimal import Decimal\nfrom pyspark.sql import SparkSession, Window, functions as F\n\nif \"spark\" not in globals():\n    # Local Jupyter only. Databricks and spark-submit provide the session.\n    spark = (\n        SparkSession.builder.master(\"local[2]\")        # two local worker threads\n        .appName(\"pyspark-guide\")\n        .config(\"spark.sql.shuffle.partitions\", \"4\")   # default 200 is too many for six rows\n        .getOrCreate()\n    )\n\norders = spark.createDataFrame(\n    [\n        (101, 1, \"2025-03-01\", Decimal(\"120.00\"), \" PAID \", 1),\n        (102, 2, \"2025-03-02\", Decimal(\"75.50\"), \"paid\", 1),\n        (103, 1, \"2025-03-03\", Decimal(\"30.00\"), \"refund\", 1),\n        (104, 3, \"2025-04-01\", None, None, 1),\n        (105, 99, \"2025-04-02\", Decimal(\"40.00\"), \"pending\", 1),\n        (106, None, \"2025-04-03\", Decimal(\"10.00\"), \"paid\", 1),\n    ],\n    \"order_id INT, customer_id INT, order_date STRING, \"\n    \"amount DECIMAL(10,2), status STRING, source_seq INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ncustomers = spark.createDataFrame(\n    [(1, \"Asha\", \"East\"), (2, \"Ben\", \"West\"), (3, \"Cara\", \"East\"), (4, \"Noor\", \"North\")],\n    \"customer_id INT, customer_name STRING, region STRING\",\n)\n\nprint(spark.version)\norders.orderBy(\"order_id\").show()"
+    },
+    {
+     "source": "from uuid import uuid4\n\ndelta_schema = \"workspace.pyspark_lab\""
+    },
+    {
+     "source": "def customer_rows(rows):\n    return spark.createDataFrame(\n        rows, \"customer_id INT, name STRING, city STRING, changed_on STRING\"\n    ).withColumn(\"changed_on\", F.to_date(\"changed_on\"))\n\nfirst_load = customer_rows([(1, \"Ana\", \"Austin\", \"2026-01-01\"),\n                            (2, \"Ben\", \"Boise\",  \"2026-01-01\")])\n# March 10: Ana moved, Ben is the same, Cy is new\nupdates = customer_rows([(1, \"Ana\", \"Denver\", \"2026-03-10\"),\n                         (2, \"Ben\", \"Boise\",  \"2026-03-10\"),\n                         (3, \"Cy\",  \"Reno\",   \"2026-03-10\")])\n\nsuffix = uuid4().hex[:8]\nscd1_table = f\"{delta_schema}.customers_scd1_{suffix}\"\nscd2_table = f\"{delta_schema}.customers_scd2_{suffix}\"\n\nfirst_load.write.format(\"delta\").saveAsTable(scd1_table)\n(\n    first_load.withColumnRenamed(\"changed_on\", \"valid_from\")\n    .withColumn(\"valid_to\", F.lit(None).cast(\"date\"))\n    .withColumn(\"is_current\", F.lit(True))\n    .write.format(\"delta\").saveAsTable(scd2_table)\n)"
+    },
+    {
+     "source": "%md\n## SCD1"
+    },
+    {
+     "source": "from delta.tables import DeltaTable\n\ndef apply_scd1(updates, table, key, order_col):\n    newest_first = Window.partitionBy(key).orderBy(F.col(order_col).desc())\n    latest = (\n        updates.withColumn(\"_rn\", F.row_number().over(newest_first))\n        .where(\"_rn = 1\").drop(\"_rn\")\n    )\n    (\n        DeltaTable.forName(spark, table).alias(\"t\")\n        .merge(latest.alias(\"s\"), f\"t.{key} = s.{key}\")\n        .whenMatchedUpdateAll(condition=f\"s.{order_col} > t.{order_col}\")\n        .whenNotMatchedInsertAll()\n        .execute()\n    )\n\napply_scd1(updates, scd1_table, \"customer_id\", \"changed_on\")\nspark.table(scd1_table).orderBy(\"customer_id\").show()"
+    },
+    {
+     "source": "%md\n## SCD2"
+    },
+    {
+     "source": "def apply_scd2(updates, table, key, order_col, track):\n    if not updates.groupBy(key).count().where(\"count > 1\").isEmpty():\n        raise ValueError(f\"More than one row for the same {key}\")\n\n    target = DeltaTable.forName(spark, table)\n    differs = \" OR \".join(f\"NOT (s.{c} <=> t.{c})\" for c in track)\n    is_change = f\"s.{order_col} > t.valid_from AND ({differs})\"\n\n    # Changed keys a second time, with an empty merge_key: these become new rows\n    current = target.toDF().where(\"is_current\")\n    new_versions = (\n        updates.alias(\"s\")\n        .join(current.alias(\"t\"), F.expr(f\"s.{key} = t.{key}\"))\n        .where(is_change).select(\"s.*\")\n        .withColumn(\"merge_key\", F.lit(None).cast(updates.schema[key].dataType))\n    )\n    staged = updates.withColumn(\"merge_key\", F.col(key)).unionByName(new_versions)\n\n    new_row = {c: f\"s.{c}\" for c in [key, *track]}\n    new_row.update(valid_from=f\"s.{order_col}\", valid_to=\"NULL\", is_current=\"true\")\n    (\n        target.alias(\"t\")\n        .merge(staged.alias(\"s\"), f\"t.{key} = s.merge_key AND t.is_current\")\n        .whenMatchedUpdate(condition=is_change, set={\n            \"valid_to\": f\"s.{order_col}\", \"is_current\": \"false\"})\n        .whenNotMatchedInsert(values=new_row)\n        .execute()\n    )\n\napply_scd2(updates, scd2_table, \"customer_id\", \"changed_on\", [\"name\", \"city\"])\nspark.table(scd2_table).orderBy(\"customer_id\", \"valid_from\").show()"
+    },
+    {
+     "source": "%md\n## Use the version that was true on that day"
+    },
+    {
+     "source": "sales = spark.createDataFrame(\n    [(1, \"2026-02-10\", 100), (1, \"2026-04-05\", 50)],\n    \"customer_id INT, order_date STRING, amount INT\",\n).withColumn(\"order_date\", F.to_date(\"order_date\"))\n\ns, c = sales.alias(\"s\"), spark.table(scd2_table).alias(\"c\")\non_that_day = (\n    (F.col(\"s.customer_id\") == F.col(\"c.customer_id\"))\n    & (F.col(\"s.order_date\") >= F.col(\"c.valid_from\"))\n    & (F.col(\"c.valid_to\").isNull() | (F.col(\"s.order_date\") < F.col(\"c.valid_to\")))\n)\njoined = s.join(c, on_that_day, \"left\")\nassert joined.count() == sales.count(), \"A sale matched more than one version\"\n\njoined.groupBy(\"c.city\").agg(F.sum(\"s.amount\").alias(\"sales\")).orderBy(\"city\").show()"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 9"
+ },
+ {
+  "id": "udf",
+  "track": "PySpark",
+  "title": "Your own functions: UDFs and pandas",
+  "goal": "Four ways to add your own logic, from the fastest to the slowest.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_udf",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F\n\norders = spark.createDataFrame(\n    [(101, 1, \" PAID \", 120.0), (102, 2, \"paid\", 75.5),\n     (103, 1, \"cancelled\", 40.0), (104, 3, None, None)],\n    \"order_id INT, customer_id INT, status STRING, amount DOUBLE\")\ndisplay(orders)"
+    },
+    {
+     "source": "%md\n## Way 1: a built-in function"
+    },
+    {
+     "source": "# Way 1: a built-in function. Spark understands it, so it is the fastest\ndisplay(orders.select(\"order_id\",\n    F.coalesce(F.lower(F.trim(\"status\")), F.lit(\"unknown\")).alias(\"status\")))"
+    },
+    {
+     "source": "%md\n## Way 2: a pandas UDF"
+    },
+    {
+     "source": "# Way 2: a pandas UDF. Python gets many rows at once\nimport pandas as pd\n\n@F.pandas_udf(\"double\")\ndef with_tax(amount: pd.Series) -> pd.Series:\n    return (amount * 1.08).round(2)\n\ndisplay(orders.select(\"order_id\", with_tax(\"amount\").alias(\"gross\")))"
+    },
+    {
+     "source": "%md\n## Way 3: a Python UDF"
+    },
+    {
+     "source": "# Way 3: a plain Python UDF. Python gets one row at a time, so it is the slowest\n@F.udf(\"string\")\ndef size_name(amount):\n    if amount is None:          # NULL arrives as None: handle it\n        return \"no amount\"\n    return \"large\" if amount >= 100 else \"small\"\n\ndisplay(orders.select(\"order_id\", size_name(\"amount\").alias(\"size\")))"
+    },
+    {
+     "source": "%md\n## One pandas table for each group"
+    },
+    {
+     "source": "# One pandas table for each customer: the largest order\ndef top_order(pdf):\n    return pdf.nlargest(1, \"amount\")[[\"customer_id\", \"order_id\", \"amount\"]]\n\ndisplay(orders.where(\"amount IS NOT NULL\")\n    .select(\"customer_id\", \"order_id\", \"amount\")\n    .groupBy(\"customer_id\")\n    .applyInPandas(top_order, \"customer_id INT, order_id INT, amount DOUBLE\")\n    .orderBy(\"customer_id\"))"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 8"
+ },
+ {
+  "id": "streaming",
+  "track": "PySpark",
+  "title": "Streams: windows, foreachBatch, and a new column",
+  "goal": "Count events as they arrive, merge a stream into a table, and meet schema drift.",
+  "mins": 25,
+  "notebook": {
+   "name": "pyspark_streaming",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.stream_lab;\nCREATE VOLUME IF NOT EXISTS workspace.stream_lab.files;\nCREATE OR REPLACE TABLE workspace.stream_lab.orders (order_id INT, amount DOUBLE, seq INT);"
+    },
+    {
+     "source": "%md\n## Watch a stream"
+    },
+    {
+     "source": "# A test stream: 10 rows each second, counted in blocks of 10 seconds\nimport time\nfrom pyspark.sql import functions as F\n\ncounts = (spark.readStream.format(\"rate\").option(\"rowsPerSecond\", 10).load()\n    .withWatermark(\"timestamp\", \"30 seconds\")          # wait this long for late rows\n    .groupBy(F.window(\"timestamp\", \"10 seconds\"))\n    .count())\n\nquery = counts.writeStream.outputMode(\"update\").format(\"memory\").queryName(\"rate_counts\").start()\ntime.sleep(15)\nquery.stop()\n\ndisplay(spark.sql(\"\"\"\n    SELECT window.start AS block_start, max(count) AS rows_in_block\n    FROM rate_counts GROUP BY ALL ORDER BY ALL\"\"\"))"
+    },
+    {
+     "source": "%md\n## Merge a stream into a table"
+    },
+    {
+     "source": "dbutils.fs.put(\"/Volumes/workspace/stream_lab/files/in/day1.csv\",\n\"\"\"order_id,amount,seq\n101,100,1\n101,120,2\n102,80,1\n\"\"\", True)"
+    },
+    {
+     "source": "# Each batch of new rows goes into the table with MERGE\nfrom delta.tables import DeltaTable\nfrom pyspark.sql import Window\n\ndef upsert(batch, batch_id):\n    newest = Window.partitionBy(\"order_id\").orderBy(F.col(\"seq\").desc())\n    latest = batch.withColumn(\"rn\", F.row_number().over(newest)).where(\"rn = 1\").drop(\"rn\")\n    (DeltaTable.forName(batch.sparkSession, \"workspace.stream_lab.orders\").alias(\"t\")\n        .merge(latest.alias(\"s\"), \"t.order_id = s.order_id\")\n        .whenMatchedUpdateAll(condition=\"s.seq > t.seq\")\n        .whenNotMatchedInsertAll()\n        .execute())\n\n(spark.readStream.schema(\"order_id INT, amount DOUBLE, seq INT\").option(\"header\", True)\n    .csv(\"/Volumes/workspace/stream_lab/files/in\")\n    .writeStream.foreachBatch(upsert)\n    .option(\"checkpointLocation\", \"/Volumes/workspace/stream_lab/files/_state\")   # the bookmark\n    .trigger(availableNow=True)                        # load what is new, then stop\n    .start().awaitTermination())\n\ndisplay(spark.table(\"workspace.stream_lab.orders\").orderBy(\"order_id\"))"
+    },
+    {
+     "source": "%md\n## The source adds a column"
+    },
+    {
+     "source": "dbutils.fs.put(\"/Volumes/workspace/stream_lab/files/drift/day1.csv\",\n\"\"\"order_id,amount\n101,120\n\"\"\", True)"
+    },
+    {
+     "source": "STATE = \"/Volumes/workspace/stream_lab/files/_drift_state\"\n\ndef load():\n    (spark.readStream.format(\"cloudFiles\")\n        .option(\"cloudFiles.format\", \"csv\")\n        .option(\"cloudFiles.schemaLocation\", STATE)\n        .option(\"header\", \"true\")\n        .load(\"/Volumes/workspace/stream_lab/files/drift\")\n        .writeStream\n        .option(\"checkpointLocation\", STATE)\n        .option(\"mergeSchema\", \"true\")\n        .trigger(availableNow=True)\n        .toTable(\"workspace.stream_lab.drift_bronze\")\n        .awaitTermination())\n    display(spark.table(\"workspace.stream_lab.drift_bronze\"))\n\nload()"
+    },
+    {
+     "source": "%md\n**The next cell fails once, and it should.**"
+    },
+    {
+     "source": "# The next day, the source has a new column: country\ndbutils.fs.put(\"/Volumes/workspace/stream_lab/files/drift/day2.csv\",\n\"\"\"order_id,amount,country\n102,80,US\n\"\"\", True)\n\nload()"
+    },
+    {
+     "source": "%md\nNow start the load again."
+    },
+    {
+     "source": "load()"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "Order 101 costs 120 after the MERGE",
+    "sql": "SELECT amount FROM workspace.stream_lab.orders WHERE order_id = 101",
+    "want": [
+     [
+      120.0
+     ]
+    ]
+   },
+   {
+    "label": "The new column country has arrived",
+    "sql": "SELECT country FROM workspace.stream_lab.drift_bronze WHERE order_id = '102'",
+    "want": [
+     [
+      "US"
+     ]
+    ]
+   }
+  ],
+  "ref": "PySpark guide · 10"
+ },
+ {
+  "id": "ps-plan",
+  "track": "PySpark",
+  "title": "Read a plan: broadcast and skew",
+  "goal": "See the difference between a sort-merge join and a broadcast join, and find a hot key.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_plans",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F"
+    },
+    {
+     "source": "lab_orders = spark.range(500_000, numPartitions=8).select(\n    (F.col(\"id\") % 1_000).alias(\"customer_id\"),\n    (F.col(\"id\") % 97).alias(\"amount\"),\n)\nlab_customers = spark.range(1_000, numPartitions=2).select(\n    F.col(\"id\").alias(\"customer_id\"),\n    (F.col(\"id\") % 8).alias(\"region_id\"),\n)\n\n# The \"merge\" hint forces a sort-merge join so the baseline is reproducible.\nbefore_join = lab_orders.join(lab_customers.hint(\"merge\"), \"customer_id\", \"left\")\nafter_join = lab_orders.join(F.broadcast(lab_customers), \"customer_id\", \"left\")\n\ndef run_join(label, joined):\n    print(label)\n    joined.explain(\"formatted\")\n    summary = joined.agg(                       # uses both sides, so the join must run\n        F.count(\"*\").alias(\"orders\"),\n        F.sum(F.col(\"amount\") + F.col(\"region_id\")).alias(\"checksum\"),\n    )\n    sc = spark.sparkContext\n    previous = sc.getLocalProperty(\"spark.job.description\")\n    sc.setJobDescription(label)                 # label the job in the Spark UI\n    try:\n        return summary.collect()[0]\n    finally:\n        sc.setLocalProperty(\"spark.job.description\", previous)\n\nbefore_result = run_join(\"Broadcast lab - before (sort-merge)\", before_join)\nafter_result = run_join(\"Broadcast lab - after (broadcast)\", after_join)\nassert before_result == after_result"
+    },
+    {
+     "source": "%md\n## Is one key much bigger than the others?"
+    },
+    {
+     "source": "skewed = spark.range(100).withColumn(\n    \"customer_id\", F.when(F.col(\"id\") < 90, F.lit(1)).otherwise(F.col(\"id\"))\n)\nskewed.groupBy(\"customer_id\").count().orderBy(F.desc(\"count\")).show(5)   # hot keys\n\n(\n    skewed.repartition(4, \"customer_id\")\n    .groupBy(F.spark_partition_id().alias(\"partition_id\")).count()\n    .orderBy(F.desc(\"count\"))\n    .show()\n)"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 13 and 14"
+ },
+ {
+  "id": "ps-skew",
+  "track": "PySpark",
+  "title": "Fix a slow join",
+  "goal": "Find the hot key before the join, and spread the work.",
+  "mins": 30,
+  "ref": "PySpark guide · 12, 13, and 14",
+  "notebook": {
+   "name": "pyspark_skew",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F\n\n# 200,000 orders. 5 % have no customer, and 30 % belong to customer 1\norders = spark.range(200_000, numPartitions=8).select(\n    F.col(\"id\").alias(\"order_id\"),\n    F.when(F.col(\"id\") % 100 < 5, None).when(F.col(\"id\") % 100 < 35, F.lit(1))\n     .otherwise(F.col(\"id\") % 10_000).cast(\"int\").alias(\"customer_id\"),\n    (F.col(\"id\") % 500).alias(\"amount\"))\n\n# 10,000 customers, and one mistake: customer 1 is there twice\ncustomers = (spark.range(10_000).select(F.col(\"id\").cast(\"int\").alias(\"customer_id\"), (F.col(\"id\") % 8).alias(\"region_id\"))\n    .unionByName(spark.range(1).select(F.lit(1).alias(\"customer_id\"), F.lit(3).cast(\"long\").alias(\"region_id\"))))"
+    },
+    {
+     "source": "left = orders.groupBy(\"customer_id\").agg(F.count(\"*\").alias(\"n_left\"))\nright = customers.groupBy(\"customer_id\").agg(F.count(\"*\").alias(\"n_right\"))\ndisplay(left.orderBy(F.desc(\"n_left\")).limit(3))                      # the largest keys, and the NULLs\ndisplay(right.where(\"n_right > 1\"))                                   # customers who are there twice\nmatched = left.join(right, \"customer_id\").agg(F.sum(F.col(\"n_left\") * F.col(\"n_right\"))).first()[0]\nno_partner = orders.join(customers, \"customer_id\", \"left_anti\").count()\nprint(\"The left join will return\", f\"{matched + no_partner:,}\", \"rows, from\", f\"{orders.count():,}\", \"orders\")"
+    },
+    {
+     "source": "# Only for this lesson: switch off the help of Spark, to see the problem\nnormal = {k: spark.conf.get(k) for k in [\"spark.sql.autoBroadcastJoinThreshold\", \"spark.sql.adaptive.enabled\", \"spark.sql.shuffle.partitions\"]}\nspark.conf.set(\"spark.sql.autoBroadcastJoinThreshold\", -1)\nspark.conf.set(\"spark.sql.adaptive.enabled\", \"false\")\nspark.conf.set(\"spark.sql.shuffle.partitions\", 8)\n\nlookup = customers.dropDuplicates([\"customer_id\"])                    # repair 1: one row for each customer\nslow = orders.join(lookup, \"customer_id\", \"left\")\n\ndef parts(df):\n    n = df.groupBy(F.spark_partition_id()).agg(F.count(\"*\").alias(\"n\"), F.max(F.xxhash64(\"*\"))).orderBy(F.desc(\"n\")).collect()\n    return [r[\"n\"] for r in n]\nprint(\"Rows in each part:\", parts(slow), \"in total\", slow.count())"
+    },
+    {
+     "source": "has_key, is_hot = F.col(\"customer_id\").isNotNull(), F.col(\"customer_id\") == 1\nrest = orders.where(has_key & ~is_hot).join(lookup, \"customer_id\", \"left\")\nhot = orders.where(is_hot).join(F.broadcast(lookup.where(is_hot)), \"customer_id\", \"left\")\nnobody = orders.where(~has_key)\nfixed = rest.unionByName(hot).unionByName(nobody, allowMissingColumns=True)\nprint(\"The shuffled part:\", parts(rest))\nprint(\"In total:\", fixed.count())"
+    },
+    {
+     "source": "SALT = 8\nleft = orders.where(has_key).withColumn(\"salt\", (F.rand(seed=7) * SALT).cast(\"int\"))\nright = lookup.withColumn(\"salt\", F.explode(F.sequence(F.lit(0), F.lit(SALT - 1))))\nsalted = left.join(right, [\"customer_id\", \"salt\"], \"left\").drop(\"salt\")\nprint(\"With a salt:\", parts(salted))\n\ndef totals(df): return df.agg(F.count(\"*\"), F.sum(\"amount\"), F.sum(\"region_id\")).first()\nprint(\"Same result:\", totals(salted.unionByName(nobody, allowMissingColumns=True)) == totals(slow) == totals(fixed))\n\nfor k, v in normal.items():                                           # give Spark its help back\n    spark.conf.set(k, v)"
+    }
+   ]
+  }
+ },
+ {
+  "id": "helpers",
+  "track": "PySpark",
+  "title": "Widgets, secrets, and files",
+  "goal": "The small tools of a notebook: input fields, passwords, and folders.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_helpers",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\n## Input fields"
+    },
+    {
+     "source": "dbutils.widgets.text(\"city\", \"Austin\", \"City\")\ndbutils.widgets.dropdown(\"size\", \"small\", [\"small\", \"large\"], \"Size\")\n\nprint(\"City:\", dbutils.widgets.get(\"city\"))\nprint(\"Size:\", dbutils.widgets.get(\"size\"))"
+    },
+    {
+     "source": "%sql\nSELECT :city AS city, :size AS size"
+    },
+    {
+     "source": "%md\n## Secrets\nFirst save the practice secret on the page Compute. The lesson says how."
+    },
+    {
+     "source": "token = dbutils.secrets.get(scope=\"training\", key=\"api_token\")\nprint(\"The secret is\", token)\nprint(\"Its length is\", len(token))"
+    },
+    {
+     "source": "%md\n## Files"
+    },
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.helper_lab;\nCREATE VOLUME IF NOT EXISTS workspace.helper_lab.files"
+    },
+    {
+     "source": "folder = \"/Volumes/workspace/helper_lab/files\"\ndbutils.fs.put(f\"{folder}/note.txt\", \"Hello from a volume\", True)\ndisplay(dbutils.fs.ls(folder))\nprint(dbutils.fs.head(f\"{folder}/note.txt\"))"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 11"
+ },
+ {
+  "id": "debug",
+  "track": "PySpark",
+  "title": "Read an error message",
+  "goal": "Make four common mistakes on purpose, and repair them.",
+  "mins": 15,
+  "notebook": {
+   "name": "pyspark_debug",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F\n\norders = spark.createDataFrame(\n    [(101, 1, \" PAID \", 120.0), (102, 2, \"paid\", 75.5),\n     (103, 1, \"cancelled\", 40.0), (104, 3, None, None)],\n    \"order_id INT, customer_id INT, status STRING, amount DOUBLE\")\ndisplay(orders)"
+    },
+    {
+     "source": "%md\n**The next four cells fail on purpose.** Read each error before you go on."
+    },
+    {
+     "source": "# Mistake 1: a column name that doesn't exist\norders.select(\"order_total\").show()"
+    },
+    {
+     "source": "# Mistake 2: text that isn't a number\nspark.sql(\"SELECT CAST('abc' AS INT) AS n\").show()"
+    },
+    {
+     "source": "# Mistake 3: both tables have a column called customer_id\ncustomers = spark.createDataFrame([(1, \"Ana\"), (2, \"Ben\")], \"customer_id INT, name STRING\")\njoined = orders.join(customers, orders.customer_id == customers.customer_id)\njoined.select(\"customer_id\").show()"
+    },
+    {
+     "source": "# Mistake 4: a Python function that fails on one row\n@F.udf(\"double\")\ndef price_each(amount):\n    return 100 / (amount - 40)\n\norders.where(\"amount IS NOT NULL\").select(price_each(\"amount\")).show()"
+    },
+    {
+     "source": "%md\n## The repairs"
+    },
+    {
+     "source": "orders.select(\"amount\").show()\nspark.sql(\"SELECT try_cast('abc' AS INT) AS n\").show()\norders.join(customers, \"customer_id\").select(\"customer_id\", \"name\").show()"
+    },
+    {
+     "source": "%md\n## Three quick looks at any table"
+    },
+    {
+     "source": "# Three quick looks at any table\norders.printSchema()\ndisplay(orders.select([F.sum(F.col(c).isNull().cast(\"int\")).alias(c) for c in orders.columns]))\ndisplay(orders.groupBy(\"customer_id\").count().where(\"count > 1\"))"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 14 and 15"
+ },
+ {
+  "id": "testing",
+  "track": "PySpark",
+  "title": "Test a rule with two rows",
+  "goal": "Put a rule in a function, and let a test find the mistake.",
+  "mins": 10,
+  "notebook": {
+   "name": "pyspark_testing",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import DataFrame, functions as F\nfrom pyspark.testing import assertDataFrameEqual\n\ndef clean_status(df: DataFrame) -> DataFrame:\n    return df.withColumn(\"status\",\n        F.coalesce(F.lower(F.trim(\"status\")), F.lit(\"unknown\")))"
+    },
+    {
+     "source": "given    = spark.createDataFrame([(\" PAID \",), (None,)], \"status STRING\")\nexpected = spark.createDataFrame([(\"paid\",), (\"unknown\",)], \"status STRING\")\n\nassertDataFrameEqual(clean_status(given), expected)\nprint(\"The test passed\")"
+    },
+    {
+     "source": "%md\n## Somebody breaks the rule\nRun the next cell. Then run the test above again."
+    },
+    {
+     "source": "from pyspark.sql import DataFrame, functions as F\nfrom pyspark.testing import assertDataFrameEqual\n\ndef clean_status(df: DataFrame) -> DataFrame:\n    return df.withColumn(\"status\",\n        F.coalesce(F.lower(\"status\"), F.lit(\"unknown\")))      # trim is gone"
+    }
+   ]
+  },
+  "ref": "PySpark guide · 16"
+ },
+ {
+  "id": "small-app",
+  "track": "PySpark",
+  "title": "A small app: two notebooks and a job",
+  "goal": "Give a job a parameter, and pass a value from one task to the next.",
+  "mins": 30,
+  "notebook": [
+   {
+    "name": "app_build",
+    "language": "python",
+    "cells": [
+     {
+      "source": "from pyspark.sql import functions as F\n\ndbutils.widgets.text(\"month\", \"2026-03\")\nmonth = dbutils.widgets.get(\"month\")\n\ndef paid_revenue(orders, month):          # the rule: a table in, a table out\n    return (orders\n        .where(F.date_format(\"order_date\", \"yyyy-MM\") == month)\n        .where(\"status = 'paid'\")\n        .groupBy(F.lit(month).alias(\"month\"))\n        .agg(F.count(\"*\").alias(\"paid_orders\"), F.sum(\"amount\").cast(\"decimal(12,2)\").alias(\"revenue\")))"
+     },
+     {
+      "source": "spark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.app_lab\")\nspark.sql(\"\"\"CREATE TABLE IF NOT EXISTS workspace.app_lab.monthly_revenue\n             (month STRING, paid_orders BIGINT, revenue DECIMAL(12,2))\"\"\")\n\norders = spark.sql(\"\"\"\n    SELECT * FROM VALUES\n      (1, DATE'2026-03-01', 100.00, 'paid'),\n      (2, DATE'2026-03-15',  50.00, 'cancelled'),\n      (3, DATE'2026-04-02',  70.00, 'paid')\n    AS t(order_id, order_date, amount, status)\"\"\")\n\n(paid_revenue(orders, month).write.mode(\"overwrite\")\n    .option(\"replaceWhere\", f\"month = '{month}'\")     # replace this month only\n    .saveAsTable(\"workspace.app_lab.monthly_revenue\"))\n\nrows = spark.table(\"workspace.app_lab.monthly_revenue\").where(F.col(\"month\") == month).count()\ndbutils.jobs.taskValues.set(key=\"row_count\", value=rows)\ndisplay(spark.table(\"workspace.app_lab.monthly_revenue\").orderBy(\"month\"))"
+     }
+    ]
+   },
+   {
+    "name": "app_check",
+    "language": "python",
+    "cells": [
+     {
+      "source": "rows = dbutils.jobs.taskValues.get(taskKey=\"build\", key=\"row_count\", debugValue=1)\nassert rows > 0, \"The report is empty: was the month right?\"\nprint(\"Rows in the report:\", rows)"
+     }
+    ]
+   }
+  ],
+  "go": "jobs",
+  "checks": [
+   {
+    "label": "The report has March and April",
+    "sql": "SELECT month, paid_orders, revenue FROM workspace.app_lab.monthly_revenue ORDER BY month",
+    "want": [
+     [
+      "2026-03",
+      1,
+      "100.00"
+     ],
+     [
+      "2026-04",
+      1,
+      "70.00"
+     ]
+    ]
+   }
+  ],
+  "ref": "PySpark guide · 17"
+ },
+ {
+  "id": "production",
+  "track": "At work",
+  "title": "From a notebook to production",
+  "goal": "Make a load that can run twice, check itself, and notice when nothing came.",
+  "mins": 25,
+  "ref": "10 · Jobs, and PySpark guide · 18",
+  "notebook": {
+   "name": "production",
+   "language": "python",
+   "cells": [
+    {
+     "source": "from pyspark.sql import functions as F\n\nspark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.prod_lab\")\nfor t in [\"sales\", \"sales_blind\", \"daily\"]:\n    spark.sql(f\"DROP TABLE IF EXISTS workspace.prod_lab.{t}\")\n\ndef read_source(day, price=100.0):                  # plays the file of one day\n    return spark.createDataFrame([(1, day, price), (2, day, 50.0)], \"order_id INT, day STRING, amount DOUBLE\")"
+    },
+    {
+     "source": "def load_blind(day):                                # adds the rows, and asks nothing\n    read_source(day).write.mode(\"append\").saveAsTable(\"workspace.prod_lab.sales_blind\")\n\ndef load_day(day, **k):                             # replaces this day, and only this day\n    (read_source(day, **k).write.mode(\"overwrite\").option(\"replaceWhere\", f\"day = '{day}'\")\n        .saveAsTable(\"workspace.prod_lab.sales\"))"
+    },
+    {
+     "source": "for run in [1, 2]:                                  # a retry: everything runs twice\n    load_blind(\"2026-03-01\")\n    load_day(\"2026-03-01\")\nload_day(\"2026-03-02\")\nprint(\"load_blind, one day:\", spark.table(\"workspace.prod_lab.sales_blind\").count(), \"rows\")\nprint(\"load_day, one day:  \", spark.table(\"workspace.prod_lab.sales\").where(\"day = '2026-03-01'\").count(), \"rows\")"
+    },
+    {
+     "source": "load_day(\"2026-03-01\", price=120.0)                 # the price was wrong: repeat this day\ndisplay(spark.table(\"workspace.prod_lab.sales\").orderBy(\"day\", \"order_id\"))"
+    },
+    {
+     "source": "def build_gold():\n    spark.sql(\"CREATE OR REPLACE TABLE workspace.prod_lab.daily AS SELECT day, sum(amount) AS revenue FROM workspace.prod_lab.sales GROUP BY day\")\n\ndef check():\n    s = spark.table(\"workspace.prod_lab.sales\")\n    if s.isEmpty(): raise ValueError(\"Silver is empty\")\n    if s.where(\"order_id IS NULL OR amount IS NULL\").count(): raise ValueError(\"A key or an amount is missing\")\n    if s.groupBy(\"day\", \"order_id\").count().where(\"count > 1\").count(): raise ValueError(\"An order is there twice\")\n    gold = spark.table(\"workspace.prod_lab.daily\").agg(F.sum(\"revenue\")).first()[0]\n    if gold != s.agg(F.sum(\"amount\")).first()[0]: raise ValueError(\"Gold and Silver disagree\")\n    print(\"The checks are fine\")\n\nbuild_gold()\ncheck()\nspark.sql(\"UPDATE workspace.prod_lab.daily SET revenue = 1 WHERE day = '2026-03-01'\")      # spoil Gold on purpose\ncheck()"
+    },
+    {
+     "source": "newest, days_old = spark.sql(\"SELECT max(day), datediff(current_date(), to_date(max(day))) FROM workspace.prod_lab.sales\").first()\nprint(f\"The newest day is {newest}, {days_old} days ago\")\nprint(\"LATE: tell the team\" if days_old > 1 else \"The data is fresh\")"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "Each day has two orders, and March 1 has the new price",
+    "sql": "SELECT day, count(*), sum(amount) FROM workspace.prod_lab.sales GROUP BY day ORDER BY day",
+    "want": [
+     [
+      "2026-03-01",
+      2,
+      170.0
+     ],
+     [
+      "2026-03-02",
+      2,
+      150.0
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "refresher",
+  "track": "At work",
+  "title": "Refresher: the whole training on one page",
+  "goal": "Prepare for an interview, or come back after a year away.",
+  "mins": 40,
+  "ref": "15 to 17 · Refresher, practice, and explain it aloud",
+  "notebook": {
+   "name": "refresher",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\n# Four tasks that everybody asks for\nWrite your own code first. The solution is in the cell below each task."
+    },
+    {
+     "source": "spark.sql(\"CREATE SCHEMA IF NOT EXISTS workspace.refresher_lab\")\nspark.sql('''CREATE OR REPLACE TEMP VIEW events AS SELECT * FROM VALUES\n    (101, 1, 'new', 100, 1), (101, 1, 'paid', 100, 2), (102, 2, 'new', 50, 1), (102, 2, 'new', 50, 1)\n    AS t(order_id, customer_id, status, amount, seq)''')\nspark.sql(\"DROP TABLE IF EXISTS workspace.refresher_lab.orders\")\nspark.sql(\"CREATE TABLE workspace.refresher_lab.orders (order_id INT, customer_id INT, status STRING, amount INT, seq INT)\")\ndisplay(spark.table(\"events\"))"
+    },
+    {
+     "source": "%md\n**Task 1.** Keep the newest row for each order. `seq` says which one is newer."
+    },
+    {
+     "source": "%sql\n-- Your code"
+    },
+    {
+     "source": "%sql\n-- Solution 1\nSELECT order_id, customer_id, status, amount, seq\nFROM (SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY seq DESC) AS rn FROM events)\nWHERE rn = 1\nORDER BY order_id"
+    },
+    {
+     "source": "%md\n**Task 2.** Load these rows into `workspace.refresher_lab.orders`, so that a second run changes nothing."
+    },
+    {
+     "source": "%sql\n-- Solution 2\nMERGE INTO workspace.refresher_lab.orders t\nUSING (SELECT * EXCEPT (rn) FROM (\n         SELECT *, row_number() OVER (PARTITION BY order_id ORDER BY seq DESC) AS rn FROM events)\n       WHERE rn = 1) s\nON t.order_id = s.order_id\nWHEN MATCHED AND s.seq > t.seq THEN UPDATE SET *\nWHEN NOT MATCHED THEN INSERT *;\nSELECT * FROM workspace.refresher_lab.orders ORDER BY order_id"
+    },
+    {
+     "source": "%md\n**Task 3.** For the days 1, 2, and 3 with the sales 100, 50, and 70: show the running total, and the share of the whole."
+    },
+    {
+     "source": "%sql\n-- Solution 3\nSELECT day, sales,\n       sum(sales) OVER (ORDER BY day) AS running_total,\n       round(100 * sales / sum(sales) OVER (), 1) AS percent\nFROM VALUES (1, 100), (2, 50), (3, 70) AS t(day, sales)\nORDER BY day"
+    },
+    {
+     "source": "%md\n**Task 4.** Which customers have no order? The customers are 1 Ana, 2 Ben, and 3 Cy."
+    },
+    {
+     "source": "%sql\n-- Solution 4\nSELECT c.*\nFROM VALUES (1, 'Ana'), (2, 'Ben'), (3, 'Cy') AS c(customer_id, name)\nLEFT ANTI JOIN workspace.refresher_lab.orders o ON c.customer_id = o.customer_id"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "Two orders, also after a second run",
+    "sql": "SELECT order_id, status FROM workspace.refresher_lab.orders ORDER BY order_id",
+    "want": [
+     [
+      101,
+      "paid"
+     ],
+     [
+      102,
+      "new"
+     ]
+    ]
+   }
+  ]
+ }
+]

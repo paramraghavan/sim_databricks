@@ -1,0 +1,122 @@
+# How sim_bricks works
+
+This note explains the design of the app at a high level, for somebody who wants to understand it or change it. To install and use it, see [README.md](README.md).
+
+The purpose decides the design: teach developers the most used part of Databricks, without an account, and without the internet after the first start. So the app must be small, run on one computer, and explain itself.
+
+## The idea in five sentences
+
+1. The browser shows one page that looks like a Databricks workspace.
+2. A small Flask server gives that page its data, and starts the work.
+3. The work itself is done by a real local Spark with real Delta tables.
+4. Between the two, a thin layer translates Databricks names and commands into ones that open-source Spark understands.
+5. Everything is saved in one folder, `data/`.
+
+```mermaid
+flowchart LR
+  B["Browser<br>static/app.js"] -->|"JSON over HTTP"| F["Flask<br>app.py"]
+  F --> K["Notebooks<br>lab/kernel.py"]
+  F --> P["Pipelines<br>lab/pipelines.py"]
+  F --> J["Jobs and schedules<br>lab/jobs.py"]
+  J --> K
+  J --> P
+  F --> E["Engine: names, SQL, permissions<br>lab/engine.py"]
+  K --> E
+  P --> E
+  E --> S["Spark 4.0.1 + Delta 4.0.0<br>in the same process"]
+  S --> D[("data/<br>tables, files, state")]
+```
+
+## The files
+
+| File | What it does |
+|---|---|
+| `run.sh` | Finds Java and Python, makes `.venv`, installs the packages, and starts the app |
+| `app.py` | The web server: one route for each action of the page, the lessons, and the start of Spark |
+| `lab/engine.py` | The heart: starts Spark, translates SQL, checks permissions, notes lineage, and handles commands that exist only on Databricks |
+| `lab/names.py` | Splits SQL into words, and finds the table names in it |
+| `lab/patches.py` | Makes the PySpark functions accept three-part names, volume paths, and Auto Loader |
+| `lab/kernel.py` | Runs notebook cells: Python, `%sql`, `%run`, widgets, `display`, and `dbutils` |
+| `lab/pipelines.py` | Runs declarative pipelines: order, new rows only, expectations, and AUTO CDC |
+| `lab/jobs.py` | Runs the tasks of a job in order, with retries, schedules, file triggers, and repair |
+| `lab/store.py` | Saves notebooks, jobs, grants, and the rest as JSON files |
+| `sim-bricks-tutorial.html`, `sim-bricks-tutorial/` | The tutorial with pictures. It isn't part of the app, and the app doesn't need it |
+| `content/lessons.json` | The 43 lessons: title, code, practice files, and checks |
+| `content/teach/<lesson id>.md` | The text of each lesson: idea, steps, code, experiments, and questions |
+| `static/`, `templates/` | The page: plain JavaScript and CSS. CodeMirror is the code editor |
+| `tests/test_lessons.py` | Does every lesson through the web server, and compares the numbers |
+
+## What happens when you press Run
+
+Example: `SELECT * FROM shop.silver.orders`
+
+1. The page sends the text to Flask, with the name in **Run as**.
+2. The engine first looks for a command that Spark doesn't have, such as `COPY INTO` or `GRANT`. Each of these has its own Python function, with `@handles(...)` above it.
+3. For everything else, the engine splits the text into words, and finds the table names. It doesn't change text inside quotes or comments.
+4. It checks the permissions of the user on each table, and notes the lineage.
+5. It replaces the names. Local Spark knows two-part names only, so `shop.silver.orders` becomes `shop__silver.orders`. A path such as `/Volumes/shop/bronze/landing` becomes a folder in `data/volumes`.
+6. If a column has a mask, the table is replaced by a temporary view that applies the mask.
+7. Spark runs the statement. In results and errors, the names are changed back, so you see only the names that you typed.
+
+PySpark code takes the same way. `patches.py` wraps `spark.sql`, `spark.table`, the readers and writers, and `DeltaTable`, and they call the engine.
+
+## How the main parts work
+
+| Part | How it is built |
+|---|---|
+| **Catalogs** | A list in `data/state/catalog.json`, plus Spark schemas with the name `catalog__schema` |
+| **Volumes** | Folders in `data/volumes/catalog/schema/volume` |
+| **COPY INTO** | A list of loaded files for each table. A second run skips them |
+| **Auto Loader** | Spark's own file stream, plus a saved list of columns. When a new column appears, it stops once, as on Databricks |
+| **Permissions** | A list of grants, checked before each statement. The people and groups are fixed in the code |
+| **Notebooks** | Each notebook has its own Python variables and its own Spark session. Cells run in a thread, so the page can show progress and stop them |
+| **Pipelines** | The code declares the tables. A table that reads another one is built after it. Streaming tables keep a checkpoint and read only new rows. Materialized views are built again each time |
+| **AUTO CDC** | Keeps all events in a hidden table, and works out the newest state, or the history, from all of them. So late events come out right |
+| **Jobs** | One thread for each run. Another thread looks every 5 seconds for schedules that are due and for new files |
+| **Dashboards** | Saved SQL and a chart type. The browser draws the charts |
+
+## Where things are saved
+
+| In `data/` | What it is |
+|---|---|
+| `warehouse/` | The Delta tables: Parquet files and `_delta_log` |
+| `volumes/` | Files that you upload or write |
+| `metastore/` | Spark's list of schemas and tables (a small Derby database) |
+| `pipelines/` | Checkpoints of the pipelines |
+| `state/` | JSON files: notebooks, queries, jobs and runs, dashboards, grants, lineage, history, secrets |
+
+The Derby database accepts only one program at a time. So two copies of the app need two data folders (`LAB_DATA_DIR`).
+
+## Decisions, and the reasons
+
+- **Spark and Delta, not DuckDB and DuckLake.** The [article](https://developyr.substack.com/p/the-local-lakehouse-how-i-built-a) behind the idea uses DuckDB. The training notes need PySpark, `MERGE`, `RESTORE`, and streaming, so the app uses the same engine as Databricks. The price is a slower start and the need for Java.
+- **Translate the names, and don't build an own SQL engine.** Nearly all of the SQL goes to Spark unchanged. So results and most error messages are the real ones.
+- **One process, no database server, no build step.** You can read all of the code, and start it with one command.
+- **Only this computer.** The app runs any code that it gets. So it listens on `127.0.0.1` only, checks the address and origin of each request, and wants a special header for each change. There is no login. Don't put it on a server.
+
+## Known limits
+
+- Permissions work in SQL and for table names in Python. Python code can still read the files directly.
+- AUTO CDC works out everything again on each run that has new events. That is fine for small data only.
+- Auto Loader reads CSV columns by position. New columns must come last.
+- Secrets are saved as plain text.
+- Everything shares one Spark, with 4 cores and 2 GB by default (`LAB_CORES`, `LAB_MEMORY`).
+
+The [README](README.md) lists what is real, what is rebuilt, and what is missing.
+
+## How to change it
+
+| You want to | Do this |
+|---|---|
+| Add a lesson | Add an entry to `content/lessons.json`. Copy a small one, such as `uc2`. Put its text into `content/teach/<id>.md`, with the parts `=== idea`, `=== steps`, `=== code`, `=== try`, and `=== questions`. Each step starts with `## ` and has the lines `Do:`, `Happens:`, `Where:` (if it creates something), and `Why:`. `needs` names what an earlier lesson must have made; the page shows it in the box "Before you start". A check is a SQL query and the rows that it must return |
+| Add a SQL command | Write a function in `lab/engine.py` with `@handles(r"...")` above it |
+| Add a hint for something that isn't supported | Add a line to `HINTS` in `lab/engine.py` |
+| Add a person or a group | Change `PEOPLE` in `lab/engine.py` |
+| Add a page | Write a function in `static/app.js`, and add it to `NAV` |
+
+After a change, test it in an empty data folder:
+
+```
+LAB_DATA_DIR=/tmp/lab-test PORT=8051 .venv/bin/python app.py
+.venv/bin/python tests/test_lessons.py http://localhost:8051
+```
