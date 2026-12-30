@@ -34,18 +34,19 @@ You can rename or move the project folder: stop the lab, move it, and start it a
 
 | Page | What you practise |
 |---|---|
-| Learn | A training guide with 43 lessons. Each one explains the idea, walks you through the steps, reads the code with you, and gives you experiments and questions. Most have a button that checks your tables |
+| Learn | A training guide with 46 lessons. Each one explains the idea, walks you through the steps, reads the code with you, and gives you experiments and questions. Most have a button that checks your tables |
 | Workspace | Notebooks with Python, `%sql`, `%md`, `%run`, widgets, `display`, and `dbutils` |
 | Catalog | Three-part names, history, lineage, permissions, and volumes |
 | SQL editor, Dashboards, Query history | Queries, parameters, charts, and what ran before |
 | Ingest data | Upload to a volume, and make a table from a file |
 | Pipelines | Streaming tables, materialized views, AUTO CDC, and expectations, in SQL or Python |
 | Jobs | Tasks in order, retries, schedules, file triggers, parameters, and Repair run |
-| Run as | Switch to an analyst or a builder, to see permissions and masks work |
+| Run as | Who is asking? Switch to an analyst or a builder, to see permissions and masks work. The lesson **Run as** explains it |
+| How it works | In the toolbar: block diagrams of the simulator, and what happens when you press Run |
 
 ## How it works
 
-To be led through the app click by click, open [sim-bricks-tutorial.html](sim-bricks-tutorial.html) in your browser. For the design in more detail, see [IMPLEMENTATION.md](IMPLEMENTATION.md).
+To be led through the app click by click, open [sim-bricks-tutorial.html](sim-bricks-tutorial.html) in your browser. It also has a short video with a voice for each of the 46 lessons. For the design in more detail, see [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
 The idea comes from the article *The Local Lakehouse*: everything in one process, open table files on a local disk, and Bronze, Silver, and Gold layers. The article uses DuckDB and DuckLake. This lab uses Spark 4.0.1 and Delta Lake 4.0.0, because the notes use PySpark, MERGE, RESTORE, and streaming.
 

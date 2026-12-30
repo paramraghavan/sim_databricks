@@ -505,6 +505,12 @@ def _guess_format(path):
             return ext[1:]
     raise LabError(f"[CF_EMPTY_DIR_FOR_SCHEMA_INFERENCE] Cannot find files to infer a schema from: {back(path)}. Upload a file first, or give the format.")
 
+def what_spark_receives(sql):
+    """For the lesson How it works: the translated statement, as text to look at."""
+    with Context(OWNER, ("Lesson", "How it works")) as c:
+        out = rewrite(sql, c, record=False)[0].replace("`", "")
+    return out.replace("__", "_\u2060_")               # an invisible mark, so that the page doesn't change the name back
+
 
 # ---------------------------------------------------------------- Masks and row filters
 

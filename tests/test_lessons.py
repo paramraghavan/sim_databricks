@@ -84,6 +84,17 @@ def place(lid, n=0):
 
 
 def start_here():
+    notebook(api("lessons/how-it-works/open", {})["notebooks"][0])
+    check("how-it-works")
+    who, make, read, grant = (next(q["sql"] for q in api("queries") if q["id"] == i) for i in api("lessons/run-as/open", {})["queries"])
+    ask = lambda sql, person="you": api("sql", {"sql": sql, "tab": "run-as"}, user=person)
+    ok("Run as changes who asks", [ask(who, p)["results"][0]["rows"][0] for p in ("you", "ana (analyst)")] == [["you", False, True], ["ana (analyst)", True, False]])
+    ask(make)
+    ok("ana can't read before the grant", "USE CATALOG" in (ask(read, "ana (analyst)")["error"] or ""))
+    ask(grant)
+    ok("ana reads after the grant", len(ask(read, "ana (analyst)")["results"][0]["rows"]) == 3)
+    check("run-as")
+    notebook(api("lessons/buttons/open", {})["notebooks"][0])
     notebook(api("lessons/first-query/open", {})["notebooks"][0])
     query(api("lessons/delta-versions/open", {})["queries"][0])
     check("delta-versions")

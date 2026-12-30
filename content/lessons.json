@@ -1,5 +1,65 @@
 [
  {
+  "id": "how-it-works",
+  "track": "Start here",
+  "title": "How it works: the simulator from 1,000 feet",
+  "goal": "See the parts of the simulator, what happens when you press Run, and what is different in Databricks.",
+  "mins": 15,
+  "ref": "2 · Databricks, part by part, and 19 · Practise with sim_bricks",
+  "notebook": {
+   "name": "how_it_works",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\n# Behind the curtain\nMake a small table, and follow it down to the files."
+    },
+    {
+     "source": "%sql\nCREATE SCHEMA IF NOT EXISTS workspace.inside_lab;\n\nCREATE OR REPLACE TABLE workspace.inside_lab.orders AS\nSELECT * FROM VALUES (1, 100), (2, 50) AS t(order_id, amount);\n\nSELECT * FROM workspace.inside_lab.orders ORDER BY order_id;"
+    },
+    {
+     "source": "import os\n\nfolder = spark.sql(\"DESCRIBE DETAIL workspace.inside_lab.orders\").first()[\"location\"].replace(\"file:\", \"\")\nprint(\"The table is this folder:\")\nprint(folder)\nprint()\nfor name in sorted(os.listdir(folder)):\n    if not name.startswith(\".\"):\n        print(name)"
+    },
+    {
+     "source": "%md\n`_delta_log` is the log. The `.parquet` files hold the rows."
+    },
+    {
+     "source": "import json\n\nlog = folder + \"/_delta_log\"\nlast = sorted(f for f in os.listdir(log) if f.endswith(\".json\"))[-1]\nprint(last)\nfor line in open(f\"{log}/{last}\"):\n    entry = json.loads(line)\n    if \"add\" in entry:\n        print(\"new file:\", entry[\"add\"][\"path\"])\n        print(\"facts   :\", entry[\"add\"][\"stats\"])"
+    },
+    {
+     "source": "%md\n## The translator\nThis cell works only in the simulator, and not in Databricks."
+    },
+    {
+     "source": "from lab import engine\n\nquery = \"SELECT sum(amount) FROM workspace.inside_lab.orders\"\nprint(\"You write      :\", query)\nprint(\"Spark receives :\", engine.what_spark_receives(query))"
+    },
+    {
+     "source": "%sql\n-- Spark doesn't know volumes. The translator makes the folder.\nCREATE VOLUME IF NOT EXISTS workspace.inside_lab.my_files;\n\nSHOW VOLUMES IN workspace.inside_lab;"
+    }
+   ]
+  },
+  "checks": [
+   {
+    "label": "The table has two orders",
+    "sql": "SELECT count(*), sum(amount) FROM workspace.inside_lab.orders",
+    "want": [
+     [
+      2,
+      150
+     ]
+    ]
+   },
+   {
+    "label": "The volume is there",
+    "sql": "SHOW VOLUMES IN workspace.inside_lab",
+    "want": [
+     [
+      "inside_lab",
+      "my_files"
+     ]
+    ]
+   }
+  ]
+ },
+ {
   "id": "first-query",
   "track": "Start here",
   "title": "Ask your first question",
@@ -56,6 +116,103 @@
   },
   "go": "ingest",
   "ref": "2 · Databricks, part by part, and 7 · Unity Catalog"
+ },
+ {
+  "id": "run-as",
+  "track": "Start here",
+  "title": "Run as: who is asking?",
+  "goal": "Play three people, and see why the same query works for one of them, and not for another.",
+  "mins": 15,
+  "ref": "7 · Unity Catalog, and use case 9",
+  "go": "catalog",
+  "query": [
+   {
+    "name": "run_as_a_who_am_i",
+    "sql": "SELECT current_user()                        AS i_am,\n       is_account_group_member('analysts') AS in_analysts,\n       is_account_group_member('support')  AS in_support;"
+   },
+   {
+    "name": "run_as_b_make_a_table",
+    "sql": "CREATE SCHEMA IF NOT EXISTS workspace.run_as_lab;\n\nCREATE OR REPLACE TABLE workspace.run_as_lab.customers AS\nSELECT * FROM VALUES (1, 'Ana', 'Austin'), (2, 'Ben', 'Boston'), (3, 'Cy', 'Reno') AS t(id, name, city);\n\nSELECT * FROM workspace.run_as_lab.customers ORDER BY id;"
+   },
+   {
+    "name": "run_as_c_read_it",
+    "sql": "SELECT * FROM workspace.run_as_lab.customers ORDER BY id;"
+   },
+   {
+    "name": "run_as_d_give_the_right",
+    "sql": "GRANT USE CATALOG ON CATALOG workspace TO `analysts`;                 -- into the building\nGRANT USE SCHEMA  ON SCHEMA workspace.run_as_lab TO `analysts`;       -- into the room\nGRANT SELECT      ON SCHEMA workspace.run_as_lab TO `analysts`;       -- read the books\n\nSHOW GRANTS `analysts` ON SCHEMA workspace.run_as_lab;"
+   }
+  ],
+  "checks": [
+   {
+    "label": "The table has three customers",
+    "sql": "SELECT count(*) FROM workspace.run_as_lab.customers",
+    "want": [
+     [
+      3
+     ]
+    ]
+   },
+   {
+    "label": "analysts may read it",
+    "sql": "SHOW GRANTS `analysts` ON SCHEMA workspace.run_as_lab",
+    "want": [
+     [
+      "analysts",
+      "USE CATALOG",
+      "CATALOG",
+      "workspace"
+     ],
+     [
+      "analysts",
+      "USE SCHEMA",
+      "SCHEMA",
+      "workspace.run_as_lab"
+     ],
+     [
+      "analysts",
+      "SELECT",
+      "SCHEMA",
+      "workspace.run_as_lab"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "buttons",
+  "track": "Start here",
+  "title": "Every button and field, explained",
+  "goal": "Look up what a button does, and try the ones that surprise people most.",
+  "mins": 20,
+  "ref": "2 · Databricks, part by part",
+  "notebook": {
+   "name": "buttons_lab",
+   "language": "python",
+   "cells": [
+    {
+     "source": "%md\n# What a notebook remembers"
+    },
+    {
+     "source": "visits = 0"
+    },
+    {
+     "source": "visits = visits + 1\nprint(visits)"
+    },
+    {
+     "source": "%md\n## A result to sort and to draw"
+    },
+    {
+     "source": "%sql\nSELECT * FROM VALUES ('Austin', 120), ('Boston', 80), ('Denver', 200), ('Reno', 40) AS t(city, sales);"
+    },
+    {
+     "source": "%md\n## Something slow, to stop"
+    },
+    {
+     "source": "import time\n\nfor i in range(3):\n    print(\"working\", i)\n    time.sleep(1)"
+    }
+   ]
+  }
  },
  {
   "id": "delta-versions",

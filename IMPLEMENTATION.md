@@ -12,6 +12,12 @@ The purpose decides the design: teach developers the most used part of Databrick
 4. Between the two, a thin layer translates Databricks names and commands into ones that open-source Spark understands.
 5. Everything is saved in one folder, `data/`.
 
+![The parts, from the browser down to the files, and the same parts in Databricks](static/img/parts.svg)
+
+Learners see this picture in the app: **How it works** in the toolbar opens the lesson `how-it-works`.
+
+The same with the names of the files:
+
 ```mermaid
 flowchart LR
   B["Browser<br>static/app.js"] -->|"JSON over HTTP"| F["Flask<br>app.py"]
@@ -40,15 +46,19 @@ flowchart LR
 | `lab/pipelines.py` | Runs declarative pipelines: order, new rows only, expectations, and AUTO CDC |
 | `lab/jobs.py` | Runs the tasks of a job in order, with retries, schedules, file triggers, and repair |
 | `lab/store.py` | Saves notebooks, jobs, grants, and the rest as JSON files |
-| `sim-bricks-tutorial.html`, `sim-bricks-tutorial/` | The tutorial with pictures. It isn't part of the app, and the app doesn't need it |
-| `content/lessons.json` | The 43 lessons: title, code, practice files, and checks |
+| `sim-bricks-tutorial.html`, `sim-bricks-tutorial/` | The tutorial with pictures, and a video for each lesson. It isn't part of the app, and the app doesn't need it |
+| `content/lessons.json` | The 46 lessons: title, code, practice files, and checks |
 | `content/teach/<lesson id>.md` | The text of each lesson: idea, steps, code, experiments, and questions |
-| `static/`, `templates/` | The page: plain JavaScript and CSS. CodeMirror is the code editor |
+| `static/`, `templates/` | The page: plain JavaScript and CSS. CodeMirror is the code editor. `static/img/` has the block diagrams |
 | `tests/test_lessons.py` | Does every lesson through the web server, and compares the numbers |
 
 ## What happens when you press Run
 
 Example: `SELECT * FROM shop.silver.orders`
+
+![Seven steps from the click to the result](static/img/press-run.svg)
+
+The same in more detail:
 
 1. The page sends the text to Flask, with the name in **Run as**.
 2. The engine first looks for a command that Spark doesn't have, such as `COPY INTO` or `GRANT`. Each of these has its own Python function, with `@handles(...)` above it.
@@ -111,7 +121,7 @@ The [README](README.md) lists what is real, what is rebuilt, and what is missing
 | Add a lesson | Add an entry to `content/lessons.json`. Copy a small one, such as `uc2`. Put its text into `content/teach/<id>.md`, with the parts `=== idea`, `=== steps`, `=== code`, `=== try`, and `=== questions`. Each step starts with `## ` and has the lines `Do:`, `Happens:`, `Where:` (if it creates something), and `Why:`. `needs` names what an earlier lesson must have made; the page shows it in the box "Before you start". A check is a SQL query and the rows that it must return |
 | Add a SQL command | Write a function in `lab/engine.py` with `@handles(r"...")` above it |
 | Add a hint for something that isn't supported | Add a line to `HINTS` in `lab/engine.py` |
-| Add a person or a group | Change `PEOPLE` in `lab/engine.py` |
+| Add a person or a group for **Run as** | Change `PEOPLE` in `lab/engine.py`. Jobs, pipelines, and the checks of the lessons always run as the owner |
 | Add a page | Write a function in `static/app.js`, and add it to `NAV` |
 
 After a change, test it in an empty data folder:

@@ -73,7 +73,8 @@ function markdown(text) {           // a small part of Markdown, built as elemen
         continue;
       }
       grid = null;
-      if (m = line.match(/^(#{1,4})\s+(.*)/)) { flush(); list = null; out.append(inline(h("h" + Math.min(m[1].length, 3)), m[2])); }
+      if (m = line.match(/^!\[([^\]]*)\]\((\/static\/[^)\s]+)\)\s*$/)) { flush(); list = null; out.append(h("a", {href: m[2], target: "_blank", rel: "noopener", title: "Open the picture in its own tab"}, h("img.diagram", {src: m[2], alt: m[1]}))); }
+      else if (m = line.match(/^(#{1,4})\s+(.*)/)) { flush(); list = null; out.append(inline(h("h" + Math.min(m[1].length, 3)), m[2])); }
       else if (m = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/)) { flush(); if (!list) out.append(list = h(m[1] ? "ol" : "ul")); list.append(inline(h("li"), m[2])); }
       else if (!line.trim()) { flush(); list = null; } else para.push(line);
     }
@@ -427,7 +428,7 @@ async function historyPage() {
 async function compute() {
   const c = await api("compute"), sc = h("input", {type: "text", placeholder: "scope"}), k = h("input", {type: "text", placeholder: "key"}), v = h("input", {type: "text", placeholder: "invented value"});
   return [head("Compute", "One local Spark runs everything: notebooks, SQL, pipelines, and jobs. On Databricks these would be serverless, a SQL warehouse, or a cluster."),
-    table(["Setting", "Value"], [["Spark", c.spark], ["Delta Lake", c.delta], ["Runs as", c.master], ["Memory", c.memory], ["Time zone of the session", c.timezone], ["Your data", h("code", c.data)], ["Spark UI", c.ui ? h("a", {href: c.ui.replace(/\/\/[^:]+/, "//localhost"), target: "_blank", rel: "noopener"}, "Open: jobs, stages, and SQL plans") : "off"]]),
+    table(["Setting", "Value"], [["Spark", c.spark], ["Delta Lake", c.delta], ["Runs on", c.master + (c.master.startsWith("local") ? " (this computer, and how many pieces of work at a time)" : "")], ["Memory", c.memory], ["Time zone of the session", c.timezone], ["Your data", h("code", c.data)], ["Spark UI", c.ui ? h("a", {href: c.ui.replace(/\/\/[^:]+/, "//localhost"), target: "_blank", rel: "noopener"}, "Open: jobs, stages, and SQL plans") : "off"]]),
     h("h2", "Attached notebooks"), table(["Notebook", "User", ""], c.notebooks.map(n => [h("a", {href: "#/nb/" + n.id}, n.name), n.user, n.busy ? state("RUNNING") : "Idle"]), "No notebook is attached."),
     h("h2", "Practice secrets"), h("p.sub", "For dbutils.secrets.get. They are saved as plain text on this computer, so use invented values only."), c.secrets.length ? h("p", c.secrets.join(", ")) : null, h("div.row", {style: "max-width:560px;flex-wrap:nowrap"}, sc, k, v, btn("Save", async () => { await api("secrets", {scope: sc.value.trim(), key: k.value.trim(), value: v.value}); route(); }))];
 }

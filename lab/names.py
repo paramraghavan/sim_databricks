@@ -159,5 +159,5 @@ def to_spark(full):
 def make_back(catalogs):
     """Returns a function that turns stored names back into the names people typed."""
     cats = "|".join(sorted(map(re.escape, catalogs), key=len, reverse=True))
-    inner = re.compile(rf"(`?)(?:spark_catalog\1\.\1)?\b({cats})__(\w+?)\1(?=[^\w]|$)")
+    inner = re.compile(rf"(?<!/)(`?)(?:spark_catalog\1\.\1)?\b({cats})__(\w+?)\1(?=[^\w]|$)")
     return lambda s: inner.sub(lambda m: f"{m[1]}{m[2]}{m[1]}.{m[1]}{m[3]}{m[1]}", s)
