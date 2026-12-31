@@ -696,7 +696,7 @@ def _create_volume(c, m, sql):
             return _msg(c, "OK")
         raise LabError(f"[VOLUME_ALREADY_EXISTS] Volume '{full}' already exists.")
     VOLUMES.joinpath(*full.split(".")).mkdir(parents=True, exist_ok=True)
-    meta.data["volumes"][full] = {"kind": "MANAGED"}
+    meta.data["volumes"][full] = {"kind": "MANAGED", "made": {"kind": c.source[0], "source": c.source[1], "at": store.now()}}
     meta.save()
     return _msg(c, "OK")
 
@@ -1075,7 +1075,7 @@ def run_sql(sql, c, params=None):
     """Run a script. Yields one result dict for each statement."""
     for st in N.split_statements(sql):
         t0 = time.time()
-        entry = {"id": store.new_id(), "sql": st, "user": c.user, "source": c.source[1], "at": store.now(), "status": "FAILED", "ms": 0}
+        entry = {"id": store.new_id(), "sql": st, "user": c.user, "kind": c.source[0], "source": c.source[1], "at": store.now(), "status": "FAILED", "ms": 0}
         try:
             use = {k: params[k] for k in markers(st) if k in (params or {})}
             df = run_statement(st, c, use or None)
@@ -1123,7 +1123,13 @@ def cell(v):
 
 
 def clean_error(e):
-    """The useful part of an error, without the Java stack."""
+    """The useful part of an error, without the Java stack. For a missing table, also the lesson that makes it."""
+    from .explain import hint
+    text = _plain_error(e)
+    return text + hint(text)
+
+
+def _plain_error(e):
     if isinstance(e, LabError):
         return str(e)
     text = str(e)
@@ -1138,6 +1144,8 @@ def clean_error(e):
     text = re.split(r"\n\s*at (?:org|java|scala)\.|\nJVM stacktrace|\nDriver stacktrace", text)[0]
     m = re.match(r"An error occurred while calling \S+\n?:? ?[\w.$]+: (.*)", text, re.S)
     text = back(re.sub(r"\x1b\[[0-9;]*m", "", m[1] if m else text).strip())          # without color codes
+    text = re.sub(r"\[REQUIRES_SINGLE_PART_NAMESPACE\][^\n]* but got `(\w+)`\.`\w+`[^\n]*",
+                  r"[NO_SUCH_CATALOG_EXCEPTION] Catalog '\1' was not found. Check the name, or make it with CREATE CATALOG \1", text)
     if "." not in type(e).__name__ and type(e).__module__ == "builtins":
         return f"{type(e).__name__}: {text}"
     return text

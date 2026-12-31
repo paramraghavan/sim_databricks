@@ -11,6 +11,7 @@ from ipaddress import ip_address
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, send_from_directory
 
 from lab import engine as E
+from lab import explain as X
 from lab import jobs as J
 from lab import names as N
 from lab import store
@@ -21,7 +22,7 @@ app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024       # small files only
 app.json.sort_keys = False
 PORT = int(os.environ.get("PORT", "8050"))
 HOST = os.environ.get("LAB_HOST", "0.0.0.0")             # 0.0.0.0: also other computers on the network. 127.0.0.1: only this one
-LESSONS = json.loads((store.ROOT / "content" / "lessons.json").read_text("utf8"))
+LESSONS = X.LESSONS
 kernels, sql_sessions = {}, {}
 boot = {"error": None}
 
@@ -121,7 +122,7 @@ def run_query():
     c = sql_sessions.get((tab, who))
     if c is None:
         c = sql_sessions[(tab, who)] = E.Context(who, ("Query", b.get("name") or "SQL editor"))
-    c.source = ("Query", b.get("name") or "SQL editor")
+    c.source = ("Ingest", "Make a new volume") if tab == "ingest" else ("Query", b.get("name") or "SQL editor")
     results, error = [], None
     c.spark.sparkContext.setJobGroup(f"sql-{tab}", "SQL editor", True)
     with c:
@@ -142,7 +143,7 @@ def cancel_query():
 
 @app.get("/api/queries")
 def list_queries():
-    return jsonify(sorted(store.queries.data.values(), key=lambda q: q["name"]))
+    return jsonify(sorted(({**q, "lesson": X.ITEMS.get(("query", q["name"]))} for q in store.queries.data.values()), key=lambda q: q["name"]))
 
 
 @app.post("/api/queries")
@@ -156,7 +157,7 @@ def save_query():
 
 @app.get("/api/history")
 def query_history():
-    return jsonify(store.history.data)
+    return jsonify([{**q, **X.origin(q), "error": q.get("error") and q["error"] + X.hint(q["error"])} for q in list(store.history.data)])
 
 
 # ---------------------------------------------------------------- Catalog and files
@@ -192,6 +193,7 @@ def table(name):
         out["columns"] = cols
         try:
             d = E.raw_sql(c.spark, f"DESCRIBE DETAIL {ref}").first().asDict()
+            out["folder"] = X.table_folder(d["location"])
             out["detail"] = {k: E.cell(d[k]) for k in ("format", "numFiles", "sizeInBytes", "createdAt", "lastModified", "clusteringColumns", "partitionColumns", "properties")}
             h = E.raw_sql(c.spark, f"DESCRIBE HISTORY {ref}")
             out["history"] = E.table_output(h.select("version", "timestamp", "operation", "operationParameters", "operationMetrics"), 100)
@@ -201,6 +203,7 @@ def table(name):
             out["sample"] = E.table_output(E.run_statement(f"SELECT * FROM {name}", c), 100)
         except Exception as e:
             out["sample_error"] = E.clean_error(e)
+        out["made"] = None if name.startswith("samples.") else X.made_by(name)
         try:
             out["ddl"] = E.show_create(c.spark, name)
         except Exception:
@@ -224,7 +227,21 @@ def files():
 
 @app.get("/api/volume/<name>")
 def volume_place(name):
-    return jsonify(folder=E.real_path("/Volumes/" + name.replace(".", "/")))
+    return jsonify(folder=E.real_path("/Volumes/" + name.replace(".", "/")), made=X.made_by(name))
+
+
+@app.get("/api/places")
+def places():
+    """The folders on this computer. `here`: the browser runs on this computer, too, so it can open them."""
+    return jsonify(here=ip_address(request.remote_addr).is_loopback, **X.places())
+
+
+@app.post("/api/reveal")
+def reveal():
+    if not ip_address(request.remote_addr).is_loopback:
+        abort(403, "This works only on the computer where the simulator runs.")
+    X.reveal(str(body().get("path") or ""))
+    return jsonify(ok=True)
 
 
 @app.get("/api/files/content")
@@ -292,7 +309,7 @@ def nb_view(nb):
 
 @app.get("/api/notebooks")
 def list_notebooks():
-    return jsonify(sorted(({"id": n["id"], "name": n["name"], "language": n["language"], "changed": n.get("changed")} for n in store.notebooks.data.values()), key=lambda n: n["name"]))
+    return jsonify(sorted(({"id": n["id"], "name": n["name"], "language": n["language"], "changed": n.get("changed"), "lesson": X.ITEMS.get(("notebook", n["name"]))} for n in store.notebooks.data.values()), key=lambda n: n["name"]))
 
 
 def make_notebook(name, language, cells, nid=None):
@@ -702,7 +719,7 @@ def lesson_file(lid, n):
 def place_file(lid, n):
     f = lesson(lid)["files"][n]
     cat, sch, _ = f["to"].split(".")
-    with E.Context(E.OWNER, ("Lesson", "practice file")) as c:
+    with E.Context(E.OWNER, ("Practice file", lesson(lid)["title"])) as c:
         list(E.run_sql(f"CREATE CATALOG IF NOT EXISTS {cat}; CREATE SCHEMA IF NOT EXISTS {cat}.{sch}; CREATE VOLUME IF NOT EXISTS {f['to']}", c))
     p = E.real_path(f"/Volumes/{f['to'].replace('.', '/')}/{f['name']}")
     os.makedirs(os.path.dirname(p), exist_ok=True)

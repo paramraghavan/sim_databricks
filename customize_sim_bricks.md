@@ -173,6 +173,8 @@ You can write `**bold**`, `` `code` ``, lists, tables, code blocks, links such a
 
 **The notes on the right:** `content/notes.md`. Each page has a part, such as `=== catalog` or `=== sql`. This is a good place for the rules of your team, for example how you name tables.
 
+A line such as `@folder volumes` shows the real folder on the computer. You can also write `data`, `tables`, `notebooks`, `queries`, `dashboards`, `jobs`, `pipelines`, `checkpoints`, or `history`. The list is in `places()` in `lab/explain.py`.
+
 **The search** finds new words after the next restart.
 
 ## 5. A new lesson

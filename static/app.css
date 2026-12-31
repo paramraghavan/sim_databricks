@@ -99,3 +99,11 @@ details.more{border:1px solid var(--line);border-radius:6px;margin:6px 0;padding
 @media(min-width:1100px){body.with-notes{grid-template-columns:212px minmax(0,1fr) 330px}}
 @media(max-width:1099px){.notes{position:fixed;right:0;top:48px;bottom:0;width:min(340px,92vw);z-index:7;box-shadow:-8px 0 28px #0b122325}}
 @media(max-width:1240px){.mock{display:none}}@media(max-width:820px){.find{order:9;flex-basis:100%;max-width:none}.lesson .page{display:none}}
+
+.whereis{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;margin:8px 0 12px;max-width:900px}.whereis dt{color:var(--soft)}.whereis dd{margin:0;overflow-wrap:anywhere}.whereis code,.place code{font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.place .row{gap:2px}.place button.link{margin-left:-6px;margin-right:8px}.head button.link{margin-left:-6px;font-size:13px}.box ul{margin:4px 0 10px;padding-left:20px}.times{margin-left:8px;font-size:12px;background:var(--side);border:1px solid var(--line);border-radius:10px;padding:0 8px;white-space:nowrap}
+.notes .here{background:var(--accent-soft);border-radius:6px;padding:6px 10px}.notes .place{border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:6px 0 12px;background:#fff}
+@media(max-width:560px){.whereis{grid-template-columns:minmax(0,1fr);gap:2px}.whereis dd{margin-bottom:8px}}
+.drop{margin-bottom:14px}.day{white-space:nowrap}.history td:nth-child(6){min-width:90px}.history td:first-child{min-width:260px}.notes table.t{margin-bottom:10px}.notes table.t th,.notes table.t td{overflow-wrap:break-word}
+.scroll.history,.scroll.wide{overflow-x:auto}.dash{margin-top:14px}
+.history pre.code,.history summary code{overflow-wrap:anywhere;white-space:pre-wrap}

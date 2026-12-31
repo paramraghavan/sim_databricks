@@ -195,6 +195,25 @@ def full_load_in_pyspark():
     check("uc7")
 
 
+def explain():
+    """Each page says where a thing is, who made it, and why a statement ran."""
+    place("uc1")
+    v = api("volume/workspace.shop_demo.landing")
+    ok("volume: folder and who made it", v["folder"].endswith("/volumes/workspace/shop_demo/landing") and v["made"]["why"] and v["made"]["at"], v)
+    api("sql", {"sql": "CREATE SCHEMA IF NOT EXISTS workspace.where_lab; CREATE TABLE IF NOT EXISTS workspace.where_lab.t AS SELECT 1 AS a", "name": "my_query"})
+    t = api("table/workspace.where_lab.t")
+    ok("table: folder and who made it", t["folder"].endswith("/warehouse/workspace__where_lab.db/t") and "my_query" in t["made"]["from"], [t.get("folder"), t.get("made")])
+    e = api("dashboards/query", {"sql": "SELECT * FROM shop.gold.fact_orders", "name": "Broken"})
+    ok("a missing table names its lesson", "error" not in e or "is made in" in e["error"], e)          # no error: that lesson was quicker
+    H = api("history")
+    ok("history: every line has its reason", all(q["from"] and q["why"] for q in H), [q for q in H if not q.get("why")])
+    ok("history: a chart", any(q["kind"] == "Dashboard" and q["source"] == "Broken" for q in H))
+    ok("show folder: only inside the data folder", "Only the folders" in api("reveal", {"path": "/etc"})["error"])
+    P, N = api("places"), api("notes")
+    names = [line.split()[1] for x in N.values() for line in x.split("\n") if line.startswith("@folder")]
+    ok("notes: each page has its folder", len(names) == len(N) and all(n in P for n in names), names)
+
+
 def everyday():
     for x in ("uc7", "uc8", "everyday", "look-around", "incremental"):
         n = api(f"lessons/{x}/open", {})["notebooks"][0]
@@ -262,7 +281,7 @@ def pyspark():
 
 if __name__ == "__main__":
     t0 = time.time()
-    parts = {f.__name__: f for f in (texts, search, start_here, project, everyday, pyspark, more)}
+    parts = {f.__name__: f for f in (texts, search, explain, start_here, project, everyday, pyspark, more)}
     todo = [parts[a] for a in sys.argv[2:]] or list(parts.values())
     threads = [threading.Thread(target=guarded, args=(f,)) for f in todo]
     [t.start() for t in threads]

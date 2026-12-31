@@ -36,7 +36,21 @@ const del = (kind, id, back) => btn("Delete", async e => { if (!sure(e.target, "
 const STATES = {SUCCEEDED: ["ok", "✓ Succeeded"], COMPLETED: ["ok", "✓ Completed"], FINISHED: ["ok", "✓ Finished"], done: ["ok", "✓"], FAILED: ["bad", "✕ Failed"], error: ["bad", "✕ Failed"], RUNNING: ["run", "● Running"], running: ["run", "● Running"], queued: ["wait", "Waiting"], PENDING: ["wait", "Waiting"], WAITING: ["wait", "Waiting"], UPSTREAM_FAILED: ["wait", "Skipped: an earlier task failed"], CANCELLED: ["wait", "Cancelled"]};
 const state = s => { const [c, t] = STATES[s] || ["wait", s || ""]; return h("span.st." + c, t); };
 const table = (heads, rows, empty) => rows.length ? h("table.t", h("thead", h("tr", heads.map(x => h("th", x)))), h("tbody", rows.map(r => h("tr", r.map(c => h("td", c)))))) : h("p.sub", empty || "Nothing here yet.");
-function head(title, sub, ...right) { return h("div.head", h("div", typeof title === "string" ? h("h1", title) : title, sub && h("div.sub", sub)), h("div.row", right)); }
+const hashParts = () => (location.hash.slice(2) || "learn").split("/").map(decodeURIComponent);
+const helpLink = () => { const k = hashParts()[0]; return NOTES && (NOTES[k] || NOTES[(MORE[k] || [])[1]]) && btn("What is this page?", () => { notesTab = "page"; localStorage.labNotes = "1"; route.notes(); }, "link", {title: "Opens the notes on the right: the idea, what is different in real Databricks, and where things are on this computer"}); };
+function head(title, sub, ...right) { return h("div.head", h("div", typeof title === "string" ? h("h1", title) : title, sub && h("div.sub", sub), helpLink()), h("div.row", right)); }
+async function copy(text, near) {
+  try { await navigator.clipboard.writeText(text); } catch { getSelection().selectAllChildren(near); if (!document.execCommand("copy")) return toast("The path is selected. Copy it with Cmd+C or Ctrl+C."); }
+  toast("Copied");
+}
+function place(path) {                // a real folder or file of this computer
+  const code = h("code", path);
+  return h("div.place", code, h("div.row", btn("Copy path", () => copy(path, code), "link"), PLACES.here && btn("Show folder", async () => { await api("reveal", {path}); toast("Opened in the file manager of this computer"); }, "link")));
+}
+const lessonLink = x => h("a", {href: "#/learn/" + x.id, title: x.title}, x.n ? "Lesson " + x.n : x.title);
+const fromLink = q => q.href ? h("a", {href: "#/" + q.href}, q.from) : q.from;
+const whoMade = m => !m ? h("span.sub", "Not known: it isn't in the query history any more.") : [m.from && [fromLink(m), m.at && `, ${m.at.slice(0, 16)}. `, h("span.sub", m.why)], !m.from && m.lesson && [lessonLink(m.lesson), " makes it."]];
+const whereIs = rows => h("dl.whereis", rows.filter(Boolean).map(([a, b]) => [h("dt", a), h("dd", b)]));
 function tabs(items, start) {
   const bar = h("div.tabs", {role: "tablist"}), body = h("div");
   const show = i => { [...bar.children].forEach((b, k) => { b.classList.toggle("on", k === i); b.setAttribute("aria-selected", k === i); }); body.replaceChildren(items[i][1]()); };
@@ -56,7 +70,7 @@ CodeMirror.defineMIME("text/x-lab-sql", {name: "sql", keywords: words("select fr
 
 function markdown(text) {           // a small part of Markdown, built as elements
   const out = h("div"); let list = null;
-  const inline = (el, s) => { for (const m of s.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:[^)\s]+|#\/[^)\s]+)\)|[^`*[]+|[`*[]/g)) el.append(m[1] ? h("code", m[1]) : m[2] ? h("b", m[2]) : m[3] ? h("i", m[3]) : m[4] ? h("a", m[5][0] === "#" ? {href: m[5]} : {href: m[5], target: "_blank", rel: "noopener"}, m[4]) : m[0]); return el; };
+  const inline = (el, s) => { for (const m of s.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:[^)\s]+|#\/[^)\s]+|\/[^)\s]+)\)|[^`*[]+|[`*[]/g)) el.append(m[1] ? h("code", m[1]) : m[2] ? h("b", m[2]) : m[3] ? h("i", m[3]) : m[4] ? h("a", m[5][0] === "#" ? {href: m[5]} : {href: m[5], target: "_blank", rel: "noopener"}, m[4]) : m[0]); return el; };
   const parts = text.split(/```\w*\n([\s\S]*?)```/);
   parts.forEach((p, i) => {
     if (i % 2) { out.append(h("pre.code", p)); return; }
@@ -172,7 +186,7 @@ async function learn(id, at) {
   if (!id) {
     const path = L.filter(x => x.n), rest = L.filter(x => !x.n), done = path.filter(x => x.done).length, next = path.find(x => !x.done);
     const row = x => h("a.lesson", {href: "#/learn/" + x.id}, mark(x), h("span", h("b", x.title), h("div.sub", x.goal)), h("span.sub.side-info", (x.pages || []).map(pageOf), x.mins + " min"));
-    return [head("Learn", `You know Python, PySpark, or SQL. These ${path.length} lessons show you the rest of Databricks: one small project, from a file to production. About ${Math.round(path.reduce((s, x) => s + x.mins, 0) / 60)} hours in all.`),
+    return [head("Learn", `You know Python, PySpark, or SQL. These ${path.length} lessons show you the rest of Databricks: one small project, from a file to production. About ${Math.round(path.reduce((s, x) => s + x.mins, 0) / 60)} hours in all. Real Databricks has no page Learn. All the other pages on the left are there, too.`),
       h("div.row.next", next ? h("a.start", {href: "#/learn/" + next.id}, `${done ? "Go on" : "Start"} with lesson ${next.n}: ${next.title}`) : h("span.st.ok", "✓ You have finished the path."), h("span.sub", `${done} of ${path.length} lessons done`)),
       h("details.map", {open: !done}, h("summary", "The whole project in one picture"), h("a", {href: "/static/img/path.svg", target: "_blank", rel: "noopener", title: "Open the picture in its own tab"}, h("img.diagram", {src: "/static/img/path.svg", alt: "The whole project from top to bottom: a file in a volume, Bronze, Silver, Gold, and a dashboard. For each one: what happens, how it is loaded (incremental load, full load, SCD1 or SCD2), the lesson, and the page to open."}))),
       h("div.path", group(path).map(([t, xs]) => [h("h2", t), h("div", xs.map(row))])),
@@ -211,6 +225,11 @@ async function learn(id, at) {
 }
 
 // ---------------------------------------------------------------- SQL editor
+function seeIt(sql, at) {             // after a CREATE: where to find the new thing
+  const m = sql.replace(/^\s*(--.*\n\s*)+/, "").replaceAll("`", "").match(/^CREATE\s+(?:OR\s+REPLACE\s+)?(TABLE|VIEW|VOLUME)\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)/i); if (!m) return null;
+  const p = m[2].toLowerCase().split("."), full = [at.catalog, at.schema].slice(0, 3 - p.length).concat(p).join("."), what = m[1].toLowerCase();
+  return h("p.meta", `The ${what} is here: `, h("a", {href: "#/catalog/" + (what === "volume" ? "vol/" : "") + full}, "Catalog, " + full));
+}
 async function sqlEditor(arg) {
   const qs = await api("queries"), ids = (arg || "").split(",").filter(Boolean), q = qs.find(x => x.id === ids[0]) || {name: "", sql: ids.length ? "" : localStorage.labDraft || "SELECT pickup_zip, count(*) AS trips\nFROM samples.nyctaxi.trips\nGROUP BY pickup_zip\nORDER BY trips DESC;"};
   const name = h("input.title-in", {type: "text", value: q.name, placeholder: "Untitled query", "aria-label": "Query name"}), host = h("div.editor"), out = h("div"), where = h("span.sub", "workspace.default"), params = h("div.row");
@@ -223,7 +242,7 @@ async function sqlEditor(arg) {
     try {
       const r = await api("sql", {sql: text(), tab, name: name.value, params: Object.fromEntries([...params.querySelectorAll("input")].map(i => [i.name, i.value]))});
       where.textContent = r.catalog + "." + r.schema;
-      out.replaceChildren(...r.results.map(x => h("div.box", h("p.meta", {style: "margin:0 0 6px"}, x.sql.replace(/^\s*(--.*\n\s*)+/, "").replace(/\s+/g, " ").slice(0, 110)), result(x))), ...(r.error ? [h("div.err", {role: "alert"}, r.error)] : []), ...(!r.results.length && !r.error ? [h("p.sub", "There is no statement to run.")] : []));
+      out.replaceChildren(...r.results.map(x => h("div.box", h("p.meta", {style: "margin:0 0 6px"}, x.sql.replace(/^\s*(--.*\n\s*)+/, "").replace(/\s+/g, " ").slice(0, 110)), result(x), seeIt(x.sql, r))), ...(r.error ? [h("div.err", {role: "alert"}, r.error)] : []), ...(!r.results.length && !r.error ? [h("p.sub", "There is no statement to run.")] : []));
       drawTree();
     } catch (e) { out.replaceChildren(h("div.err", e.message)); } finally { busy = false; runB.disabled = false; stopB.hidden = true; }
   });
@@ -248,7 +267,7 @@ function tree(T, on, insert) {
 const ABOUT = {workspace: "Your own schemas, tables, and files. Most lessons put their results here. It isn't the page Workspace, which holds your notebooks.", samples: "Practice data: taxi trips, and customers with orders. The simulator made it at the first start, with invented rows, so that you can ask questions at once. You can read it, but not change it."};
 async function catalog(a, b) {
   const T = await api("catalog"), vol = a === "vol", name = vol ? b : a;
-  const right = h("div", name ? h("p.sub", "Loading…") : [h("h1", "Catalog"), h("p.sub", "Choose a table or a volume on the left. Names have three parts: catalog, schema, and table."), table(["Catalog", "What it is"], T.map(c => [h("b", c.name), ABOUT[c.name] || "Made by a lesson, or by you."])), h("p", {style: "margin-top:12px"}, h("a", {href: "#/learn/places"}, "Read more in the lesson Find your way"))]);
+  const right = h("div", name ? h("p.sub", "Loading…") : [head("Catalog", "Choose a table or a volume on the left. Names have three parts: catalog, schema, and table."), table(["Catalog", "What it is"], T.map(c => [h("b", c.name), ABOUT[c.name] || "Made by a lesson, or by you."])), h("p", {style: "margin-top:12px"}, h("a", {href: "#/learn/places"}, "Read more in the lesson Find your way"))]);
   if (name) (vol ? volume(name) : tablePage(name)).then(x => right.replaceChildren(...x.flat(9).filter(Boolean))).catch(e => right.replaceChildren(h("div.err", e.message)));
   return [h("div.split", h("div.tree", tree(T, name)), right)];
 }
@@ -257,6 +276,7 @@ async function tablePage(name) {
   const lin = (rows, empty) => table(["Table", "Used by", "When"], rows.map(r => [link(r.name), `${r.kind}: ${r.entity}`, r.at]), empty);
   const kind = {MANAGED: "Managed Delta table", VIEW: "View", STREAMING_TABLE: "Streaming table", MATERIALIZED_VIEW: "Materialized view"}[t.kind] || "";
   return [head(name, kind + (d.numFiles != null ? `, ${d.numFiles} file${d.numFiles === 1 ? "" : "s"}, ${(d.sizeInBytes / 1024).toFixed(1)} KB` : ""), btn("Query it", () => { localStorage.labDraft = `SELECT *\nFROM ${name}\nLIMIT 100;`; go("sql"); })),
+    t.folder && h("details.more", h("summary", "Where is this table, and who made it?"), whereIs([["In your code", h("code", name)], ["In Databricks", "A managed table is a folder in cloud storage. Unity Catalog chooses the folder, and you never open it. You always use the name."], ["On this computer", [place(t.folder), h("span.sub", "It holds Parquet files with the rows, and the folder _delta_log with the history. Look, but change nothing there by hand.")]], ["Made by", name.startsWith("samples.") ? "The simulator, at its first start." : whoMade(t.made)]])),
     name.startsWith("samples.") && h("p.sub", "Practice data with invented rows. The simulator made this table at its first start. You can read it, but not change it."),
     tabs([["Columns", () => table(["Name", "Type", "Comment"], t.columns.map(c => [h("span", c.name, t.masks[c.name.toLowerCase()] && h("span.sub", " (masked)")), h("code", c.type), c.comment || ""]))],
       ["Sample data", () => t.sample ? result(t.sample) : h("div.err", t.sample_error)],
@@ -272,20 +292,29 @@ async function volume(name) {
     box.replaceChildren(h("p", h("code", path), path !== root && btn("Up", () => draw(path.replace(/\/[^/]+\/?$/, "")), "link")), table(["Name", "Size", "Changed", ""], F.map(f => [f.dir ? btn(f.name, () => draw(f.path.replace(/\/$/, "")), "link") : btn(f.name, async () => view.replaceChildren(h("h3", f.name), h("pre.code", (await api("files/content?path=" + enc(f.path))).text)), "link"), f.dir ? "" : f.size + " B", new Date(f.at * 1000).toLocaleString(), f.dir ? "" : h("div.row", h("a", {href: "/api/files/content?download=1&path=" + enc(f.path)}, "Download"), btn("Delete", async e => { if (sure(e.target, "Delete this file?")) { await api("files/delete", {path: f.path}); draw(path); } }, "danger"))]), "This folder is empty."));
   };
   await draw(root);
-  const {folder} = await api("volume/" + name);
-  return [head(name, "Volume. It holds files, and a table holds rows.", h("a", {href: "#/ingest/" + name}, "Upload files")), h("p.sub", "Path in your code: ", h("code", root + "/"), h("br"), "Real folder on this computer: ", h("code", folder)), box, view];
+  const V = await api("volume/" + name);
+  return [head(name, "Volume. It holds files, and a table holds rows.", h("a", {href: "#/ingest/" + name}, "Upload files")), h("div.box", volumeIs(name, V)), h("h2", "Files"), h("div.scroll.wide", box), view];
 }
+const volumeIs = (name, V) => whereIs([["In your code", h("code", `/Volumes/${name.replaceAll(".", "/")}/`)], ["In Databricks", "A folder in the cloud storage of your company. Your code never uses its real address, only the path above."], ["On this computer", [place(V.folder), h("span.sub", "The simulator uses this folder in place of cloud storage. A file that you put there by hand is in the volume, too.")]], ["Made by", whoMade(V.made)]]);
 
 // ---------------------------------------------------------------- Ingest
 async function ingest(vol) {
   const T = await api("catalog"), vols = T.flatMap(c => c.schemas.flatMap(s => s.volumes.map(v => `${c.name}.${s.name}.${v}`)));
   const pick = h("select", vols.map(v => h("option", {selected: v === (vol || sessionStorage.labVol)}, v))), out = h("div"), file = h("input", {type: "file", multiple: true, hidden: true});
   const made = h("input", {type: "text", placeholder: "workspace.default.landing"});
-  const make = async () => { const n = made.value.trim(); if (!/^\w+\.\w+\.\w+$/.test(n)) throw new Error("Write catalog.schema.volume, such as workspace.shop_demo.landing"); const r = await api("sql", {tab: "ingest", sql: `CREATE SCHEMA IF NOT EXISTS ${n.split(".").slice(0, 2).join(".")}; CREATE VOLUME IF NOT EXISTS ${n}`}); if (r.error) throw new Error(r.error); sessionStorage.labVol = n; go("ingest/" + n); };
+  const make = async () => { const n = made.value.trim(); if (!/^\w+\.\w+\.\w+$/.test(n)) throw new Error("Write catalog.schema.volume, such as workspace.shop_demo.landing"); const r = await api("sql", {tab: "ingest", sql: `CREATE SCHEMA IF NOT EXISTS ${n.split(".").slice(0, 2).join(".")}; CREATE VOLUME IF NOT EXISTS ${n}`}); if (r.error) throw new Error(r.error); sessionStorage.labVol = n; toast(`The volume ${n} is there now. The box on this page shows where it is.`); go("ingest/" + n); };
+  const where = h("div.box"), drawWhere = async () => {
+    const v = pick.value; if (!v) return; sessionStorage.labVol = v;
+    const root = "/Volumes/" + v.replaceAll(".", "/"), [V, F] = await Promise.all([api("volume/" + v), api("files?path=" + enc(root))]); if (v !== pick.value) return;
+    where.replaceChildren(h("h2", {style: "margin-top:0"}, "Where is this volume?"), h("p.sub", "A volume is a folder for files. A table holds rows, and a volume holds the files that you load into tables. ", h("a", {href: "#/learn/places"}, "Lesson 2 explains both.")), volumeIs(v, V),
+      h("b", F.length ? "In it now" : "It is still empty."), F.length ? h("ul", F.slice(0, 8).map(f => h("li", f.name, f.dir ? h("span.sub", " folder") : h("span.sub", ` ${f.size} bytes, ${new Date(f.at * 1000).toLocaleString()}`))), F.length > 8 && h("li.sub", `and ${F.length - 8} more`)) : h("p.sub", "Drop a file in the field above, or use the practice file of ", h("a", {href: "#/learn/uc1"}, "lesson 4"), "."),
+      h("div.row", h("a", {href: "#/catalog/vol/" + v}, "Open it in Catalog"), F.length > 0 && h("a", {href: "#/learn/uc2"}, "Next: load the files into a table (lesson 5)")));
+  };
+  pick.onchange = guard(drawWhere);
   const send = guard(async files => {
     if (!files.length) return; sessionStorage.labVol = pick.value;
     const f = new FormData(); f.append("volume", pick.value); [...files].forEach(x => f.append("files", x));
-    const r = await api("files/upload", f, true), v = pick.value; toast("Uploaded: " + r.saved.join(", "));
+    const r = await api("files/upload", f, true), v = pick.value; toast("Uploaded: " + r.saved.join(", ")); drawWhere().catch(() => {});
     out.replaceChildren(h("h2", "Uploaded to " + v), ...r.saved.map(n => {
       const target = h("input", {type: "text", value: v.split(".").slice(0, 2).join(".") + "." + n.replace(/\.\w+$/, "").toLowerCase().replace(/\W+/g, "_")}), over = h("input", {type: "checkbox"}), res = h("div"), fmt = n.split(".").pop().toLowerCase();
       return h("div.box", h("b", n), !["csv", "json", "parquet"].includes(fmt) ? h("p.sub", "The file is in the volume.") : [h("p.sub", "The file is in the volume. You can load it with COPY INTO, or make a table from it now:"), h("div.row", target, h("label", over, " Replace the table if it exists"), btn("Create table", async () => { let q; res.replaceChildren(h("p.sub", "Creating…")); try { q = await api("ingest/table", {path: `/Volumes/${v.replaceAll(".", "/")}/${n}`, table: target.value.trim(), format: fmt, replace: over.checked}); } catch (e) { return res.replaceChildren(h("div.err", e.message)); } res.replaceChildren(h("p", "Created ", h("a", {href: "#/catalog/" + q.table}, q.table), " with this SQL:"), h("pre.code", q.sql)); })), res]);
@@ -293,7 +322,8 @@ async function ingest(vol) {
   });
   file.onchange = () => send(file.files);
   const drop = h("div.drop", {ondragover: e => { e.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"), ondrop: e => { e.preventDefault(); drop.classList.remove("over"); send(e.dataTransfer.files); }}, h("p", {style: "margin:0 auto 10px"}, "Drop small CSV, JSON, or Parquet files here"), btn("Choose files", () => file.click(), "pri"), file);
-  return [head("Ingest data", "Upload files to a volume. Then load them with COPY INTO, Auto Loader, or a pipeline."), vols.length ? [h("div.form", h("label", "Volume"), pick), drop] : h("p", "There is no volume yet. Make one first."), out, h("h2", "Make a new volume"), h("div.form", h("label", "Name"), h("div.row", {style: "flex-wrap:nowrap"}, made, btn("Create", make)))];
+  await drawWhere();
+  return [head("Ingest data", "Upload files to a volume. Then load them with COPY INTO, Auto Loader, or a pipeline."), vols.length ? [h("div.form", h("label", "Volume"), pick), drop] : h("p", "There is no volume yet. A volume is a folder for files, and a file needs one before you can upload it. Make one below. The lessons use the name ", h("code", "workspace.shop_demo.landing"), "."), out, vols.length > 0 && where, h("h2", "Make a new volume"), h("p.sub", "It is a new, empty folder. Its name has three parts: catalog, schema, and volume."), h("div.form", h("label", "Name"), h("div.row", {style: "flex-wrap:nowrap"}, made, btn("Create", make)))];
 }
 
 // ---------------------------------------------------------------- Workspace and notebooks
@@ -301,7 +331,7 @@ async function workspace() {
   const N = await api("notebooks"), file = h("input", {type: "file", accept: ".ipynb,.py,.sql", hidden: true});
   file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; const t = await f.text(), ext = f.name.split(".").pop(), name = f.name.replace(/\.\w+$/, ""); const r = await api("notebooks", ext === "ipynb" ? {name, ipynb: t} : {name, source: t, language: ext === "sql" ? "sql" : "python"}); go("nb/" + r.id); });
   const make = l => btn("New " + (l === "sql" ? "SQL" : "Python") + " notebook", async () => go("nb/" + (await api("notebooks", {language: l})).id), l === "python" ? "pri" : "");
-  return [head("Workspace", "Your notebooks: the code. Tables and files are on the page Catalog, also those in the catalog named workspace.", make("python"), make("sql"), btn("Import", () => file.click(), "", {title: ".ipynb, or a Databricks .py or .sql file"}), file), table(["Name", "Language", "Changed"], N.map(n => [h("a", {href: "#/nb/" + n.id}, n.name), n.language === "sql" ? "SQL" : "Python", n.changed || ""]), "There are no notebooks yet. Open a lesson under Learn, or make a new one.")];
+  return [head("Workspace", "Your notebooks: the code. Tables and files are on the page Catalog, also those in the catalog named workspace. A lesson copies its notebook here when you open it.", make("python"), make("sql"), btn("Import", () => file.click(), "", {title: ".ipynb, or a Databricks .py or .sql file"}), file), table(["Name", "Language", "Comes from", "Changed"], N.map(n => [h("a", {href: "#/nb/" + n.id}, n.name), n.language === "sql" ? "SQL" : "Python", n.lesson ? lessonLink(n.lesson) : "You, or an import", n.changed || ""]), "There are no notebooks yet. Open a lesson under Learn, or make a new one.")];
 }
 async function notebook(id) {
   let nb = await api("notebooks/" + id), dirty = false, timer; const cells = new Map(), box = h("div"), wbox = h("div.row.widgets"), st = h("span.sub");
@@ -358,7 +388,7 @@ function dag(T) {
 async function pipelines() {
   const P = await api("pipelines");
   return [head("Pipelines", "Declare the tables you want. The pipeline works out the order, and what is new.", btn("New pipeline", async () => go("pipeline/" + (await api("pipelines", {name: "New pipeline", files: [{name: "transformations.sql", language: "sql", code: "-- CREATE OR REFRESH STREAMING TABLE ... AS SELECT * FROM STREAM read_files('/Volumes/...', format => 'csv', header => true);\n"}]})).id), "pri")),
-    table(["Name", "Writes to", "Last update"], P.map(p => [h("a", {href: "#/pipeline/" + p.id}, p.name), `${p.catalog}.${p.schema}`, p.updates[0] ? h("span", state(p.updates[0].state), " " + p.updates[0].started) : "Never run"]), "There are no pipelines yet. Use case 6 under Learn makes one for you.")];
+    table(["Name", "Writes to", "Last update"], P.map(p => [h("a", {href: "#/pipeline/" + p.id}, p.name), `${p.catalog}.${p.schema}`, p.updates[0] ? h("span", state(p.updates[0].state), " " + p.updates[0].started) : "Never run"]), "There are no pipelines yet. Lesson 12 under Learn makes one for you.")];
 }
 async function pipeline(id) {
   const p = await api("pipelines/" + id), T = await api("catalog"), name = h("input.title-in", {type: "text", value: p.name, "aria-label": "Pipeline name"}), run = h("div"), eds = [];
@@ -416,7 +446,7 @@ async function runPage(id) {
 // ---------------------------------------------------------------- Dashboards
 async function dashboards() {
   const D = await api("dashboards");
-  return [head("Dashboards", "Charts for people who don't write SQL. Read from Gold tables.", btn("New dashboard", async () => go("dash/" + (await api("dashboards", {name: "New dashboard"})).id), "pri")), table(["Name", "State", "Changed"], D.map(d => [h("a", {href: "#/dash/" + d.id}, d.name), d.published ? "Published" : "Draft", d.changed]), "There are no dashboards yet.")];
+  return [head("Dashboards", "Charts for people who don't write SQL. Read from Gold tables.", btn("New dashboard", async () => go("dash/" + (await api("dashboards", {name: "New dashboard"})).id), "pri")), table(["Name", "State", "Changed"], D.map(d => [h("a", {href: "#/dash/" + d.id}, d.name), d.published ? "Published" : "Draft", d.changed]), "There are no dashboards yet. Click New dashboard, or follow lesson 10 under Learn.")];
 }
 async function dash(id, mode) {
   const d = (await api("dashboards")).find(x => x.id === id); if (!d) throw new Error("This dashboard no longer exists.");
@@ -429,27 +459,37 @@ async function dash(id, mode) {
     return h("div.box" + (w.wide ? ".wide" : ""), h("div.row", h("b", w.title), h("span.grow"), ["bar", "line"].includes(w.type) && btn("Table", e => { if (!r) return; asT = !asT; e.target.textContent = asT ? "Chart" : "Table"; paint(); }, "link"), !view && [btn("Edit", () => edit(w), "link"), btn("Remove", async e => { if (sure(e.target, "Sure?")) { d.widgets.splice(i, 1); await save(); draw(); } }, "link")]), body);
   };
   const draw = () => box.replaceChildren(...(d.widgets.length ? d.widgets.map(tile) : [h("p.sub", "There are no charts yet. Click Add a visualization.")]));
-  const edit = w => {
-    const n = {title: "", type: "bar", sql: "SELECT * FROM workspace.shop_demo.daily_sales", x: "", y: "", ...w}, title = h("input", {type: "text", value: n.title, placeholder: "Paid sales per day, in dollars"}), q = h("textarea", {rows: 4, value: n.sql, style: "font-family:var(--mono);font-size:13px"}), type = h("select", [["bar", "Bar"], ["line", "Line"], ["counter", "Counter"], ["table", "Table"]].map(([v, l]) => h("option", {value: v, selected: v === n.type}, l))), x = h("select"), y = h("select"), wide = h("input", {type: "checkbox", checked: !!n.wide}), prev = h("div"); let r;
+  const edit = async w => {
+    const gold = w || (await api("catalog")).some(c => c.name === "workspace" && c.schemas.some(s => s.name === "shop_demo" && s.tables.some(t => t.name === "daily_sales")));
+    const n = {title: "", type: "bar", sql: gold ? "SELECT * FROM workspace.shop_demo.daily_sales" : "SELECT pickup_zip, count(*) AS trips\nFROM samples.nyctaxi.trips\nGROUP BY pickup_zip\nORDER BY pickup_zip", x: "", y: "", ...w}, title = h("input", {type: "text", value: n.title, placeholder: "Paid sales per day, in dollars"}), q = h("textarea", {rows: 4, value: n.sql, style: "font-family:var(--mono);font-size:13px"}), type = h("select", [["bar", "Bar"], ["line", "Line"], ["counter", "Counter"], ["table", "Table"]].map(([v, l]) => h("option", {value: v, selected: v === n.type}, l))), x = h("select"), y = h("select"), wide = h("input", {type: "checkbox", checked: !!n.wide}), prev = h("div"); let r;
     const cur = () => ({title: title.value.trim() || "Untitled chart", type: type.value, sql: q.value, x: x.value, y: y.value, wide: wide.checked});
     const paint = () => r && prev.replaceChildren(chart(r, cur()));
     const load = async () => { try { r = await api("dashboards/query", {sql: q.value, name: d.name}); } catch (e) { r = null; return prev.replaceChildren(h("div.err", e.message)); } const nums = r.columns.filter(c => NUM.test(c.type)); x.replaceChildren(...r.columns.map(c => h("option", {selected: c.name === n.x}, c.name))); y.replaceChildren(...nums.map(c => h("option", {selected: c.name === n.y}, c.name))); if (!n.y && nums.length) y.value = nums.at(-1).name; paint(); };
     [type, x, y].forEach(e => e.onchange = paint);
-    form.replaceChildren(h("div.box", h("div.form", h("label", "Title"), title, h("label", "SQL dataset"), h("div", q, btn("Run", load)), h("label", "Visualization"), type, h("label", "X axis"), x, h("label", "Y axis, or the number"), y, h("span"), h("label", wide, " Full width")), prev, h("div.row", {style: "margin-top:10px"}, btn(w ? "Save chart" : "Add chart", async () => { if (!r) await load(); if (!r) return; const c = cur(); if (w) Object.assign(w, c); else d.widgets.push(c); await save(); form.replaceChildren(); draw(); }, "pri"), btn("Cancel", () => form.replaceChildren())))); load();
+    form.replaceChildren(h("div.box", h("div.form", h("label", "Title"), title, h("label", "SQL dataset"), h("div", q, !gold && h("p.sub", "A first example, with practice data. ", h("a", {href: "#/learn/uc4"}, "Lesson 10"), " makes a better table for this: workspace.shop_demo.daily_sales."), btn("Run", load)), h("label", "Visualization"), type, h("label", "X axis"), x, h("label", "Y axis, or the number"), y, h("span"), h("label", wide, " Full width")), prev, h("div.row", {style: "margin-top:10px"}, btn(w ? "Save chart" : "Add chart", async () => { if (!r) await load(); if (!r) return; const c = cur(); if (w) Object.assign(w, c); else d.widgets.push(c); await save(); form.replaceChildren(); draw(); }, "pri"), btn("Cancel", () => form.replaceChildren())))); load();
   };
   draw();
   return [view && h("p", h("a", {href: "#/dash/" + id}, "Back to editing")), head(name, d.published ? "Published" : "Draft", !view && [btn("Add a visualization", () => edit(), "pri"), btn(d.published ? "Unpublish" : "Publish", async () => { d.published = !d.published; await save(); if (d.published) go(`dash/${id}/view`); else route(); })], d.published && !view && h("a", {href: `#/dash/${id}/view`}, "View as a reader"), btn("Refresh", draw), !view && del("dashboards", id, "dashboards")), form, box];
 }
 
 // ---------------------------------------------------------------- History and compute
+const WHAT = [[/^CREATE\s+SCHEMA/, "Makes a schema: a folder in the catalog that groups tables and volumes."], [/^CREATE\s+CATALOG/, "Makes a catalog: the top level, above the schemas."], [/^CREATE\s+VOLUME/, "Makes a volume: a folder for files."], [/^CREATE\s.*\bVIEW\b/, "Makes a view: a saved query with a name. It holds no rows."],
+  [/^CREATE\s.*\bTABLE\b.*\bAS\b/, "Makes a table, and fills it with the rows of a query."], [/^CREATE\s.*\bTABLE\b/, "Makes an empty table."], [/^CREATE\s.*\bFUNCTION\b/, "Makes a function that you can use in SQL."], [/^COPY\s+INTO/, "Loads files into a table. It skips the files that it has already loaded."], [/^MERGE/, "Compares new rows with a table: it changes the rows that match, and adds the others."],
+  [/^INSERT/, "Adds rows to a table, or replaces them."], [/^UPDATE/, "Changes rows of a table."], [/^DELETE/, "Removes rows from a table."], [/^(DROP|TRUNCATE)/, "Removes a table, a volume, or a schema, or empties a table."], [/^(GRANT|REVOKE)/, "Gives or takes away the right to use something."], [/^RESTORE/, "Brings back an older version of a table."], [/^(OPTIMIZE|VACUUM|ANALYZE)/, "Looks after the files of a table. The rows stay the same."],
+  [/^(DESCRIBE|DESC|SHOW|EXPLAIN)/, "Only looks: what is there, or how a query would run."], [/^(USE|SET|DECLARE)/, "Sets something for the statements after it, such as the default schema."], [/^ALTER/, "Changes the settings or the columns of something that exists."], [/^(SELECT|WITH|VALUES|FROM)/, "Reads rows. It changes nothing."]];
 async function historyPage() {
-  const H = await api("history");
-  return [head("Query history", "The last 300 statements, from every place that runs SQL"), table(["Statement", "Result", "Seconds", "Rows", "User", "From", "When"], H.map(q => [h("details", h("summary", h("code", q.sql.replace(/^\s*(--.*\n\s*)+/, "").replace(/\s+/g, " ").slice(0, 80))), h("pre.code", q.sql), q.error && h("div.err", q.error)), state(q.status), (q.ms / 1000).toFixed(1), q.rows ?? "", q.user, q.source, q.at]), "Nothing has run yet.")];
+  const H = await api("history"), G = [], bare = q => q.sql.replace(/^\s*(--.*\n\s*)+/, "").replace(/\s+/g, " ").trim();
+  H.forEach(q => { const l = G.at(-1); if (l && ["sql", "status", "source", "user"].every(k => l[0][k] === q[k])) l.push(q); else G.push([q]); });
+  return [head("Query history", "The SQL statements that have run here, the newest first. You didn't type all of them: buttons in the lessons, charts on dashboards, notebooks, and jobs run SQL, too. The column From says who it was. Click a statement to read what it does, and why it ran."),
+    h("div.scroll.history", table(["Statement", "Result", "Seconds", "Rows", "User", "From", "When"], G.map(g => { const q = g[0], t = bare(q), what = WHAT.find(w => w[0].test(t.toUpperCase()));
+      return [h("details", h("summary", h("code", t.slice(0, 80)), g.length > 1 && h("span.times", `${g.length} times`)), h("div.what", what && h("p", h("b", "What it does: "), what[1]), h("p", h("b", "Why it ran: "), q.why)), h("pre.code", q.sql), q.error && h("div.err", q.error)), state(q.status), (q.ms / 1000).toFixed(1), q.rows ?? "", q.user, fromLink(q), [h("span.day", q.at.slice(0, 10)), h("br"), g.length > 1 && g.at(-1).at.slice(0, 10) === q.at.slice(0, 10) ? h("span.day", `${g.at(-1).at.slice(11, 16)} to ${q.at.slice(11, 16)}`) : q.at.slice(11)]]; }), "Nothing has run yet. Run a query in the SQL editor, and it appears here.")),
+    H.length > 0 && h("p.sub", "Only the last 300 statements are kept.")];
 }
 async function compute() {
   const c = await api("compute"), sc = h("input", {type: "text", placeholder: "scope"}), k = h("input", {type: "text", placeholder: "key"}), v = h("input", {type: "text", placeholder: "invented value"});
   return [head("Compute", "One local Spark runs everything: notebooks, SQL, pipelines, and jobs. On Databricks these would be serverless, a SQL warehouse, or a cluster."),
-    table(["Setting", "Value"], [["Spark", c.spark], ["Delta Lake", c.delta], ["Runs on", c.master + (c.master.startsWith("local") ? " (this computer, and how many pieces of work at a time)" : "")], ["Memory", c.memory], ["Time zone of the session", c.timezone], ["Your data", h("code", c.data)], ["Spark UI", c.ui && !["localhost", "127.0.0.1"].includes(location.hostname) ? "Open this page on the computer where the simulator runs" : c.ui ? h("a", {href: c.ui.replace(/\/\/[^:]+/, "//localhost"), target: "_blank", rel: "noopener"}, "Open: jobs, stages, and SQL plans") : "off"]]),
+    table(["Setting", "Value"], [["Spark", c.spark], ["Delta Lake", c.delta], ["Runs on", c.master + (c.master.startsWith("local") ? " (this computer, and how many pieces of work at a time)" : "")], ["Memory", c.memory], ["Time zone of the session", c.timezone], ["Spark UI", c.ui && !["localhost", "127.0.0.1"].includes(location.hostname) ? "Open this page on the computer where the simulator runs" : c.ui ? h("a", {href: c.ui.replace(/\/\/[^:]+/, "//localhost"), target: "_blank", rel: "noopener"}, "Open: jobs, stages, and SQL plans") : "off"]]),
+    h("h2", "Where everything is on this computer"), h("p.sub", "In Databricks, your data is in the cloud storage of your company, and your code is in the workspace. Here, all of it is in one folder:"), whereIs([["Everything", place(PLACES.data)], ["Files in volumes", place(PLACES.volumes)], ["Tables", place(PLACES.tables)], ["Notebooks", place(PLACES.notebooks)], ["Saved queries", place(PLACES.queries)], ["Query history", place(PLACES.history)]]), h("p.sub", "To begin again with nothing: stop the simulator, rename the first folder, and start again."),
     h("h2", "Attached notebooks"), table(["Notebook", "User", ""], c.notebooks.map(n => [h("a", {href: "#/nb/" + n.id}, n.name), n.user, n.busy ? state("RUNNING") : "Idle"]), "No notebook is attached."),
     h("h2", "Practice secrets"), h("p.sub", "For dbutils.secrets.get. They are saved as plain text on this computer, so use invented values only."), c.secrets.length ? h("p", c.secrets.join(", ")) : null, h("div.row", {style: "max-width:560px;flex-wrap:nowrap"}, sc, k, v, btn("Save", async () => { await api("secrets", {scope: sc.value.trim(), key: k.value.trim(), value: v.value}); route(); }))];
 }
@@ -459,15 +499,16 @@ const NAV = [["learn", "Learn", learn], ["workspace", "Workspace", workspace], [
 const MORE = {nb: [notebook, "workspace"], pipeline: [pipeline, "pipelines"], job: [job, "jobs"], run: [runPage, "jobs"], dash: [dash, "dashboards"]};
 $("#side").append(...NAV.map(n => typeof n === "string" ? h("div.cap", n) : h("a", {href: "#/" + n[0], "data-k": n[0]}, n[1])));
 // ---------------------------------------------------------------- the panel on the right, and the search
-let NOTES = null, notesTab = "page";
+let NOTES = null, PLACES = {}, notesTab = "page";
+const pageNotes = text => h("div", text.split(/^@folder (\w+)\s*$/m).map((t, i) => i % 2 ? place(PLACES[t] || t) : markdown(t)));
 const panel = $("#notes"), notesOn = () => localStorage.labNotes ? localStorage.labNotes === "1" : innerWidth >= 1280;
 async function drawNotes(k, note) {
   const show = notesOn() && NOTES && (NOTES[k] || NOTES[note]);
   document.body.classList.toggle("with-notes", !!show); $("#notes-btn").hidden = !(NOTES && (NOTES[k] || NOTES[note])); $("#notes-btn").setAttribute("aria-expanded", !!show); panel.hidden = !show;
   if (!show) return;
   const x = localStorage.labLesson && (await api("lessons")).find(l => l.id === localStorage.labLesson), T = x && await api(`lessons/${x.id}/teach`), body = h("div.notes-body"), tabsRow = h("div.tabs", {role: "tablist"});
-  const views = {page: ["This page", () => markdown(NOTES[k] || NOTES[note])]};
-  if (T) views.lesson = [x.n ? "Lesson " + x.n : "Your lesson", () => h("div", h("h3", x.title), h("p", h("a", {href: "#/learn/" + x.id}, "Back to the lesson")), h("ol.steps", T.steps.map(s => h("li", h("b", s.title), markdown(s.do || ""), s.happens && h("details", h("summary", "What happens"), markdown(s.happens))))), files(x, true))];
+  const views = {page: ["This page", () => pageNotes(NOTES[k] || NOTES[note])]};
+  if (T) views.lesson = [x.n ? "Lesson " + x.n : "Your lesson", () => h("div", h("p.here", `You are on the page ${NAV.find(n => n[0] === note)[1]}. `, btn("What is this page?", () => draw("page"), "link")), h("h3", x.title), h("p", h("a", {href: "#/learn/" + x.id}, "Back to the lesson")), h("ol.steps", T.steps.map(s => h("li", h("b", s.title), markdown(s.do || ""), s.happens && h("details", h("summary", "What happens"), markdown(s.happens))))), files(x, true))];
   const draw = t => { notesTab = t; [...tabsRow.children].forEach(b => { b.classList.toggle("on", b.dataset.t === t); b.setAttribute("aria-selected", b.dataset.t === t); }); body.replaceChildren(views[t][1]()); };
   tabsRow.append(...Object.entries(views).map(([t, [n]]) => h("button", {type: "button", role: "tab", "data-t": t, onclick: () => draw(t)}, n)), h("span.grow"), h("button.close", {type: "button", title: "Close the notes", "aria-label": "Close the notes", onclick: () => $("#notes-btn").click()}, "×"));
   panel.replaceChildren(tabsRow, body); draw(views[notesTab] ? notesTab : "page");
@@ -506,7 +547,7 @@ async function begin() {
   if (!s.people.some(p => p.name === USER)) USER = "you";
   u.replaceChildren(...s.people.map(p => h("option", {value: p.name, selected: p.name === USER, title: p.groups.join(", ")}, p.name === "you" ? "You (owner)" : p.name)));
   u.onchange = () => { USER = localStorage.labUser = u.value; toast(USER === "you" ? "You are the owner again" : `Queries now run as ${USER}`); if (!location.hash.startsWith("#/sql") && !location.hash.startsWith("#/nb")) route(); };
-  NOTES = await api("notes").catch(() => null); if (localStorage.labLesson) notesTab = "lesson";
+  [NOTES, PLACES] = await Promise.all([api("notes").catch(() => null), api("places").catch(() => ({}))]); if (localStorage.labLesson) notesTab = "lesson";
   window.addEventListener("hashchange", route); route();
 }
 begin();

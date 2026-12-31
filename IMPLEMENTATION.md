@@ -47,9 +47,10 @@ flowchart LR
 | `lab/jobs.py` | Runs the tasks of a job in order, with retries, schedules, file triggers, and repair |
 | `lab/store.py` | Saves notebooks, jobs, grants, and the rest as JSON files |
 | `sim-bricks-tutorial.html`, `sim-bricks-tutorial/` | The tutorial with pictures, and a video for each lesson. It isn't part of the app, and the app doesn't need it |
+| `lab/explain.py` | Says where a volume or a table is on the computer, who made it, why a statement ran, and which lesson makes a missing table |
 | `lab/search.py`, `content/words.npz` | The search. It compares the meaning of your question with each part of each lesson |
 | `content/lessons.json` | The 46 lessons: title, code, practice files, and checks. The 14 with a number `n` are the main path |
-| `content/notes.md` | The notes on the right side, one part for each page |
+| `content/notes.md` | The notes on the right side, one part for each page. A line such as `@folder volumes` becomes the real folder, with the buttons **Copy path** and **Show folder** |
 | `content/teach/<lesson id>.md` | The text of each lesson |
 | `static/`, `templates/` | The page: plain JavaScript and CSS. CodeMirror is the code editor. `static/img/` has the block diagrams |
 | `tests/test_lessons.py` | Does every lesson through the web server, and compares the numbers |
@@ -85,6 +86,8 @@ PySpark code takes the same way. `patches.py` wraps `spark.sql`, `spark.table`, 
 | **Pipelines** | The code declares the tables. A table that reads another one is built after it. Streaming tables keep a checkpoint and read only new rows. Materialized views are built again each time |
 | **AUTO CDC** | Keeps all events in a hidden table, and works out the newest state, or the history, from all of them. So late events come out right |
 | **Jobs** | One thread for each run. Another thread looks every 5 seconds for schedules that are due and for new files |
+| **Query history** | `data/state/query_history.json` keeps the last 300 statements, with the kind and the name of the place that ran them. `explain.py` makes a sentence and a link from these |
+| **Show folder** | Opens Finder, or the file manager, with a folder inside `data`. It works only in a browser on the same computer |
 | **Dashboards** | Saved SQL and a chart type. The browser draws the charts |
 | **Search** | `words.npz` (3 MB) has 128 numbers for each of 27,571 pieces of words, calculated once with the language model all-MiniLM-L6-v2 (Apache License 2.0). A text is the average of its words, so texts with a similar meaning get similar numbers. A normal keyword score is added. It needs no internet and no extra package. A new or changed lesson is found after the next start |
 

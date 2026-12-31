@@ -99,7 +99,9 @@ There is no Save button. A notebook saves itself after each change.
 | **Permissions** | Which group may do what |
 | **Details** | Size, number of files, and the command that made the table |
 | **Query it** | Opens the SQL editor with a `SELECT` for this table |
-| **Path in your code**, **Real folder** | At a volume. The first is what you write in code. The second is where the files are on your computer. Databricks shows only the first |
+| **In your code**, **On this computer** | At a volume, and under **Where is this table**. The first is what you write in code. The second is the real folder. Databricks shows only the first |
+| **Made by** | The lesson button, query, or notebook that made it, and when |
+| **Show folder** | Opens the folder in the Finder, or in the file manager of your computer. Only in this simulator |
 
 ### Compute
 
@@ -127,8 +129,9 @@ There is no Save button. A notebook saves itself after each change.
 | Column | What it tells you |
 |---|---|
 | **User** | Who asked |
-| **From** | Where the query came from: the SQL editor, a notebook, a job, or a dashboard |
-| **Seconds**, **Rows** | How long it took, and how many rows came back. Click a line to see the whole query |
+| **From** | Who ran it: the SQL editor, a notebook, a job, a dashboard, or a button of a lesson. Click it to go there |
+| **8 times** | The same statement ran 8 times in a row. A dashboard does this |
+| **Seconds**, **Rows** | How long it took, and how many rows came back. Click a line to see the whole query, what it does, and why it ran |
 
 ### Ingest data
 
