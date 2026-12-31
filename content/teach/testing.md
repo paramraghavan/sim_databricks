@@ -32,7 +32,7 @@ A test needs few rows, but the nasty ones: a missing value, spaces, a duplicate,
 | Data | Invented, always the same | Real, different every day |
 | When | Before you change the job | In every run, at the end |
 
-You need both. A perfect rule doesn't help if the file is empty. Lesson 5 has a data check.
+You need both. A perfect rule doesn't help if the file is empty. Lesson 11 has a data check.
 === steps
 ## Write the rule
 Do: Click **Open the notebook**, and run the first code cell.

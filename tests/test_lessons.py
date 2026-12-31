@@ -7,6 +7,7 @@ import json
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8051"
@@ -90,7 +91,7 @@ def start_here():
     ask = lambda sql, person="you": api("sql", {"sql": sql, "tab": "run-as"}, user=person)
     ok("Run as changes who asks", [ask(who, p)["results"][0]["rows"][0] for p in ("you", "ana (analyst)")] == [["you", False, True], ["ana (analyst)", True, False]])
     ask(make)
-    ok("ana can't read before the grant", "USE CATALOG" in (ask(read, "ana (analyst)")["error"] or ""))
+    ok("ana can't read before the grant", "INSUFFICIENT_PERMISSIONS" in (ask(read, "ana (analyst)")["error"] or ""))
     ask(grant)
     ok("ana reads after the grant", len(ask(read, "ana (analyst)")["results"][0]["rows"]) == 3)
     check("run-as")
@@ -100,16 +101,6 @@ def start_here():
     check("delta-versions")
     notebook(api("lessons/medallion/open", {})["notebooks"][0], may_fail=1)       # the last cell breaks a rule on purpose
     check("medallion")
-    r = query(api("lessons/uc9/open", {})["queries"][0])
-    ok("the owner is in support, so names are visible", r["results"][-1]["rows"][0][1] == "Ana", r["results"][-1])
-    ana = lambda sql: api("sql", {"sql": sql, "tab": "ana"}, user="ana (analyst)")
-    ok("ana reads Gold", not ana("SELECT * FROM shop.gold.daily_revenue")["error"])
-    ok("ana can't read Silver", "INSUFFICIENT_PERMISSIONS" in (ana("SELECT * FROM shop.silver.orders")["error"] or ""))
-    ok("ana can't write Gold", "INSUFFICIENT_PERMISSIONS" in (ana("DELETE FROM shop.gold.daily_revenue")["error"] or ""))
-    api("sql", {"sql": "GRANT USE SCHEMA ON SCHEMA shop.silver TO `analysts`; GRANT SELECT ON SCHEMA shop.silver TO `analysts`"})
-    r = ana("SELECT customer FROM shop.silver.orders")
-    ok("ana sees *** after the grant", r["results"] and r["results"][0]["rows"] == [["***"], ["***"]], r)
-    check("uc9")
     o = api("lessons/pipeline-python/open", {})
     place("pipeline-python")
     pipeline(o["pipeline"])
@@ -164,8 +155,44 @@ def project():
     t = pipeline(o["pipeline"])
     ok("no new file, nothing new", t["pipe_orders_raw"]["written"] == 0 and t["pipe_orders"]["written"] == 0, t)
     check("uc6")
+    share()
+    notebook(nid)                               # the daily load still works with the mask
     notebook(api("lessons/starter/open", {})["notebooks"][0])
     check("starter")
+
+
+def share():
+    r = query(api("lessons/uc9/open", {})["queries"][0])
+    ok("the owner is in support, so names are visible", r["results"][-1]["rows"][0][1] == "Ana", r["results"][-1])
+    ana = lambda sql: api("sql", {"sql": sql, "tab": "ana"}, user="ana (analyst)")
+    gold, silver = "workspace.shop_demo.daily_sales", "workspace.shop_demo.orders_silver"
+    ok("ana reads Gold", not ana(f"SELECT * FROM {gold}")["error"])
+    ok("ana can't read Silver", "INSUFFICIENT_PERMISSIONS" in (ana(f"SELECT * FROM {silver}")["error"] or ""))
+    ok("ana can't write Gold", "INSUFFICIENT_PERMISSIONS" in (ana(f"DELETE FROM {gold}")["error"] or ""))
+    api("sql", {"sql": f"GRANT SELECT ON TABLE {silver} TO `analysts`"})
+    r = ana(f"SELECT customer FROM {silver}")
+    ok("ana sees *** after the grant", r["results"] and {x[0] for x in r["results"][0]["rows"]} == {"***"}, r)
+    check("uc9")
+
+
+def search():
+    """The search finds a lesson also when the question has other words than the lesson."""
+    for q, want in (("undo a wrong update", "delta-versions"), ("schedule a notebook every night", "uc5"), ("hide customer names from some people", "uc9"), ("my join is slow", "ps-skew"),
+                    ("upload a csv", "uc1"), ("passwords in code", "helpers"), ("too many small files", "care"), ("chart for my manager", "uc4"), ("prepare for a job interview", "refresher"),
+                    ("full load", "uc7"), ("scd2 merge", "uc8")):
+        found = [r["id"] for r in api("search?q=" + urllib.parse.quote(q))]
+        ok(f"search: {q}", want in found[:3], found)
+    ok("search without words", api("search?q=%3F%3F") == [])
+    ok("notes for every page of the menu", set(api("notes")) >= {"workspace", "nb", "catalog", "compute", "sql", "dashboards", "history", "ingest", "pipelines", "jobs"})
+
+
+def full_load_in_pyspark():
+    """The PySpark example under "Try it yourself" in the lesson about the lookup table."""
+    n = api("lessons/uc7/open", {})["notebooks"][0]
+    text = next(q["text"] for q in api("lessons/uc7/teach")["try"] if "PySpark" in q["title"])
+    api("notebooks/" + n, {"cells": api("notebooks/" + n)["cells"] + [{"source": text.split("```python\n")[1].split("```")[0]}]})
+    notebook(n)
+    check("uc7")
 
 
 def everyday():
@@ -176,6 +203,7 @@ def everyday():
         notebook(n)
         if x != "look-around":
             check(x)
+    full_load_in_pyspark()
     ex, sol = api("lessons/exercises/open", {})["notebooks"]
     api("notebooks/" + ex)
     first = api("notebooks/" + ex)["cells"][1]["id"]
@@ -232,7 +260,7 @@ def pyspark():
 
 if __name__ == "__main__":
     t0 = time.time()
-    parts = {f.__name__: f for f in (texts, start_here, project, everyday, pyspark, more)}
+    parts = {f.__name__: f for f in (texts, search, start_here, project, everyday, pyspark, more)}
     todo = [parts[a] for a in sys.argv[2:]] or list(parts.values())
     threads = [threading.Thread(target=guarded, args=(f,)) for f in todo]
     [t.start() for t in threads]

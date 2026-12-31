@@ -49,7 +49,7 @@ Where: **Catalog**, `workspace`, `run_as_lab`, `customers`.
 Why: Who makes a table is its owner, and may do everything with it.
 ## Try to read it as Ana
 Do: Change **Run as** to `ana (analyst)`. Click the query `run_as_c_read_it`, and then **Run**.
-Happens: A red error: `INSUFFICIENT_PERMISSIONS`. It says that Ana doesn't have `USE CATALOG` on `workspace`.
+Happens: A red error: `INSUFFICIENT_PERMISSIONS`. It says which right Ana doesn't have: `USE CATALOG` on `workspace`, or `USE SCHEMA` if you have done lesson 13 already.
 Why: Nobody has given her anything. In Unity Catalog, no rights means no access. The message names the first right that is missing.
 ## Give the right to her group
 Do: Change **Run as** to `You (owner)`. Click the query `run_as_d_give_the_right`, and then **Run**.

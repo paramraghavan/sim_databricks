@@ -47,8 +47,10 @@ flowchart LR
 | `lab/jobs.py` | Runs the tasks of a job in order, with retries, schedules, file triggers, and repair |
 | `lab/store.py` | Saves notebooks, jobs, grants, and the rest as JSON files |
 | `sim-bricks-tutorial.html`, `sim-bricks-tutorial/` | The tutorial with pictures, and a video for each lesson. It isn't part of the app, and the app doesn't need it |
-| `content/lessons.json` | The 46 lessons: title, code, practice files, and checks |
-| `content/teach/<lesson id>.md` | The text of each lesson: idea, steps, code, experiments, and questions |
+| `lab/search.py`, `content/words.npz` | The search. It compares the meaning of your question with each part of each lesson |
+| `content/lessons.json` | The 46 lessons: title, code, practice files, and checks. The 14 with a number `n` are the main path |
+| `content/notes.md` | The notes on the right side, one part for each page |
+| `content/teach/<lesson id>.md` | The text of each lesson |
 | `static/`, `templates/` | The page: plain JavaScript and CSS. CodeMirror is the code editor. `static/img/` has the block diagrams |
 | `tests/test_lessons.py` | Does every lesson through the web server, and compares the numbers |
 
@@ -84,6 +86,7 @@ PySpark code takes the same way. `patches.py` wraps `spark.sql`, `spark.table`, 
 | **AUTO CDC** | Keeps all events in a hidden table, and works out the newest state, or the history, from all of them. So late events come out right |
 | **Jobs** | One thread for each run. Another thread looks every 5 seconds for schedules that are due and for new files |
 | **Dashboards** | Saved SQL and a chart type. The browser draws the charts |
+| **Search** | `words.npz` (3 MB) has 128 numbers for each of 27,571 pieces of words, calculated once with the language model all-MiniLM-L6-v2 (Apache License 2.0). A text is the average of its words, so texts with a similar meaning get similar numbers. A normal keyword score is added. It needs no internet and no extra package. A new or changed lesson is found after the next start |
 
 ## Where things are saved
 
@@ -102,7 +105,36 @@ The Derby database accepts only one program at a time. So two copies of the app 
 - **Spark and Delta, not DuckDB and DuckLake.** The [article](https://developyr.substack.com/p/the-local-lakehouse-how-i-built-a) behind the idea uses DuckDB. The training notes need PySpark, `MERGE`, `RESTORE`, and streaming, so the app uses the same engine as Databricks. The price is a slower start and the need for Java.
 - **Translate the names, and don't build an own SQL engine.** Nearly all of the SQL goes to Spark unchanged. So results and most error messages are the real ones.
 - **One process, no database server, no build step.** You can read all of the code, and start it with one command.
-- **Only this computer.** The app runs any code that it gets. So it listens on `127.0.0.1` only, checks the address and origin of each request, and wants a special header for each change. There is no login. Don't put it on a server.
+- **Your network, with a code.** The app runs any code that it gets. On this computer it needs no login. Another computer must send an access code once (`data/state/access_code.txt`), and then has a cookie. The app also refuses foreign host names, checks the origin of each request, and wants a special header for each change. `LAB_HOST=127.0.0.1` closes it to other computers. The traffic isn't encrypted. Don't put it on a server.
+
+## Your network
+
+When the simulator starts, the terminal shows a second address: `From another computer: http://192.168.1.20:8050/?code=...`. The browser of the other computer remembers the code.
+
+- A Mac may ask whether Python may accept incoming connections. Click **Allow**.
+- The people who have the address share your notebooks and tables, and can run code on your computer.
+- The connection isn't encrypted (http). Don't use it in a public network, such as a café.
+- The Spark UI stays on your own computer.
+- To allow only this computer, start with `LAB_HOST=127.0.0.1 ./run.sh`. To get a new code, delete `data/state/access_code.txt`, and start again.
+
+## Settings
+
+| Setting | What it does | Normal value |
+|---|---|---|
+| `PORT` | Address of the page | 8050 |
+| `LAB_HOST` | Which computers may connect | 0.0.0.0, all in your network |
+| `LAB_DATA_DIR` | Where tables, files, and notebooks are kept | `data/` |
+| `LAB_CORES`, `LAB_MEMORY` | Cores and memory for Spark | 4, 2g |
+| `LAB_TIMEZONE` | Time zone for timestamps in SQL | UTC |
+
+You can rename or move the project folder. Stop the simulator, move it, and start it again. Your tables come along.
+
+## Real or rebuilt
+
+- **Real:** Spark SQL, PySpark, Delta tables, MERGE, time travel, constraints, clone, and Structured Streaming.
+- **Rebuilt:** catalogs, volumes, COPY INTO, `read_files`, Auto Loader, GRANT, masks, row filters, lineage, pipelines, jobs, dashboards, and a few system tables. They follow the documented behavior for the cases in the lessons, not for every option.
+- **Not there:** `QUALIFY`, key constraints, `BEGIN ATOMIC`, temporary tables, `UNDROP`, external volumes and S3, cost tables, bundles, serving, and machine learning. The first four give a hint with what to write instead.
+- The taxi and TPC-H samples are invented.
 
 ## Known limits
 
@@ -112,17 +144,16 @@ The Derby database accepts only one program at a time. So two copies of the app 
 - Secrets are saved as plain text.
 - Everything shares one Spark, with 4 cores and 2 GB by default (`LAB_CORES`, `LAB_MEMORY`).
 
-The [README](README.md) lists what is real, what is rebuilt, and what is missing.
 
 ## How to change it
 
 | You want to | Do this |
 |---|---|
-| Add a lesson | Add an entry to `content/lessons.json`. Copy a small one, such as `uc2`. Put its text into `content/teach/<id>.md`, with the parts `=== idea`, `=== steps`, `=== code`, `=== try`, and `=== questions`. Each step starts with `## ` and has the lines `Do:`, `Happens:`, `Where:` (if it creates something), and `Why:`. `needs` names what an earlier lesson must have made; the page shows it in the box "Before you start". A check is a SQL query and the rows that it must return |
+| Add a lesson | Add an entry to `content/lessons.json`. Copy a small one, such as `uc2`. Put its text into `content/teach/<id>.md`, with the parts `=== idea`, `=== steps`, `=== code`, `=== try`, and `=== questions`. A lesson of the main path also has `=== known` (what the reader knows, and what is new) and `=== more` (background that stays closed). Keep its idea short, below 300 words. Each step starts with `## ` and has the lines `Do:`, `Happens:`, `Where:` (if it creates something), and `Why:`. `needs` names what an earlier lesson must have made; the page shows it in the box "Before you start". A check is a SQL query and the rows that it must return |
 | Add a SQL command | Write a function in `lab/engine.py` with `@handles(r"...")` above it |
 | Add a hint for something that isn't supported | Add a line to `HINTS` in `lab/engine.py` |
 | Add a person or a group for **Run as** | Change `PEOPLE` in `lab/engine.py`. Jobs, pipelines, and the checks of the lessons always run as the owner |
-| Add a page | Write a function in `static/app.js`, and add it to `NAV` |
+| Add a page | Write a function in `static/app.js`, and add it to `NAV`. Add its notes to `content/notes.md` |
 
 After a change, test it in an empty data folder:
 

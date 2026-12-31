@@ -1,6 +1,6 @@
 === idea
 ### Write it once, for every table
-Lesson 8 showed SCD1 and SCD2 in SQL, for one table of customers. In a project you have ten such tables: customers, products, shops, employees. The `MERGE` is always the same. Only the names are different: the key, the date, and the columns to watch.
+The lesson [Keep history with SCD1 or SCD2](#/learn/uc8) showed SCD1 and SCD2 in SQL, for one table of customers. In a project you have ten such tables: customers, products, shops, employees. The `MERGE` is always the same. Only the names are different: the key, the date, and the columns to watch.
 
 So here the `MERGE` becomes a **function**, and the names become its arguments:
 
@@ -18,7 +18,7 @@ A function that is tested once is better than ten copies, of which one has a mis
 | Rows for a customer who moved | 1 | 2 |
 | Question that it answers | What is true now? | What was true on that day? |
 
-If this is new to you, do lesson 8 first. It goes through the idea slowly.
+If this is new to you, do [Keep history with SCD1 or SCD2](#/learn/uc8) first. It goes through the idea slowly.
 
 ### Which columns do you watch?
 In SCD2, a new row is made only when a **tracked** column changes. If you track the city, a move makes a new row. If you also track "last login", you get a new row each day, and the table explodes. Track only what somebody will ask about.
@@ -30,7 +30,7 @@ If the updates have two rows for the same customer, SCD2 can't know which one is
 Do: Click **Open the notebook**, and run the cells up to the one with `customer_rows`.
 Happens: Two tables with Ana and Ben, and a DataFrame with the news of March 10.
 Where: **Catalog**, `workspace`, `pyspark_lab`. The names begin with `customers_scd1_` and `customers_scd2_`.
-Why: The data is the same as in lesson 8. So you can compare the results.
+Why: The data is the same as in that lesson. So you can compare the results.
 ## SCD1
 Do: Run the cell under **SCD1**.
 Happens: Three customers. Ana lives in Denver.
@@ -49,7 +49,7 @@ An f-string that puts the name of the key into the condition. For `key="customer
 ## <=>
 The equal sign that knows `NULL`. `NULL <=> NULL` is true, and `NULL <=> 'Austin'` is false. In SQL you can also write `IS NOT DISTINCT FROM`.
 ## merge_key
-As in lesson 8: changed customers are in the source twice. One copy has its key, and ends the old row. The other has `NULL`, matches nothing, and is inserted.
+As in the SQL lesson: changed customers are in the source twice. One copy has its key, and ends the old row. The other has `NULL`, matches nothing, and is inserted.
 ## raise ValueError
 Stops the function with your message. In a job, the task then fails, and somebody hears about it.
 === try

@@ -8,7 +8,7 @@ Each page has one purpose. Together they follow the way of the data: it comes in
 
 | Page | Go there to | What you find |
 |---|---|---|
-| **Learn** | Follow a lesson | All lessons. This page is only in the simulator |
+| **Learn** | Follow a lesson | The path of 14 lessons, and more lessons below it. This page is only in the simulator |
 | **Workspace** | Write code in a notebook | Your notebooks. No data |
 | **Catalog** | Find a table or a file, and see who may read it | All data. The catalog `workspace` is yours, and `samples` is [practice data](#/learn/places) |
 | **Compute** | See the engine that does the work | One local Spark. In Databricks: clusters and SQL warehouses, which you start, stop, and pay for |
@@ -28,6 +28,9 @@ Not sure where to begin? For your own file: **Ingest data**, then **SQL editor**
 | You see | What it is |
 |---|---|
 | **How it works** | Block diagrams of the simulator |
+| **Tutorial** | The step-by-step tutorial with pictures and videos, in a new tab |
+| The search box | Finds lessons by meaning. Write a question, such as `undo a mistake` |
+| **Notes** | Opens and closes the panel on the right: notes about the page, and the steps of your lesson. It isn't on the page Learn |
 | **Spark is running** | The engine is ready. If it is red, look in the terminal |
 | **Run as** | Whose rights count. See [Run as: who is asking?](#/learn/run-as) |
 
@@ -213,7 +216,7 @@ Waits one second. Here it only makes the cell slow enough to stop.
 ## Make a job from a notebook
 In the notebook, click **Schedule**. The job page opens, with the task filled in. Set **Start** to every day, tick **Paused**, and click **Save**. On the page **Jobs**, the column Starts says "Paused".
 ## Look at the lineage of a table
-Do lesson 3 of the project first. Then open `orders_silver` in the **Catalog**, and click **Lineage**. It names the Bronze table as its source.
+Do lesson 6 first. Then open `orders_silver` in the **Catalog**, and click **Lineage**. It names the Bronze table as its source.
 === questions
 ## What is the difference between Run all and running the cells one by one?
 One by one, the cells use what is already in the session, also from code that you deleted long ago. Run all in this simulator starts with nothing. In Databricks, Run all keeps the session, so start a new one first.

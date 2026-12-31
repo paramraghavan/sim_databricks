@@ -87,6 +87,7 @@ def _start():
     cores = os.environ.get("LAB_CORES", "4")
     # Python workers must run the same Python as the app, not the first python3 on the PATH
     os.environ["PYSPARK_PYTHON"] = os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+    os.environ["SPARK_LOCAL_IP"] = "127.0.0.1"               # the Spark UI has no access code, so only this computer may open it
     s = (SparkSession.builder.master(f"local[{cores}]").appName("sim_bricks")
          .config("spark.jars.packages", "io.delta:delta-spark_2.13:4.0.0")
          .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")

@@ -1,28 +1,20 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| Full load: truncate the table, and load it again | `INSERT OVERWRITE`: one step. Readers never see an empty table |
+| Incremental load: only what is new or changed | `COPY INTO` for new files (lesson 5), and `MERGE` for changed rows (lesson 6) |
 === idea
-### Tables that arrive complete
-Orders arrive as changes: a few new rows each day. Other data arrives **complete**: a list of all cities, all currencies, or all products, once a month. Such a small list is called a **lookup table** or reference table.
+### The same file, two ways to load it
+The shop also has a list of its cities. Such a small list is called a **lookup table**. Once a month, a new list arrives, and Boise isn't in it. Is Boise gone, or did just nothing change there?
 
-With a complete list you don't need a `MERGE`. The new list simply replaces the old one. If a city isn't in the new list, it is gone. This way of loading is called a **full refresh**.
+![The table has Austin, Denver, and Boise. The new file has Austin, Denver, and Portland. An incremental load with MERGE keeps Boise and adds Portland. A full load with INSERT OVERWRITE has only the three cities of the file, so Boise is gone](/static/img/l-uc7.svg)
 
-| | Changes | Complete list |
-|---|---|---|
-| What arrives | New and changed rows | Every row |
-| A row is missing | Nothing has happened to it | It was removed |
-| Command | `MERGE` | `INSERT OVERWRITE` |
-
-Always ask the supplier which of the two you get. If you treat a list of changes as a complete list, you delete nearly everything.
+Ask the people who send the file: is it **everything**, or only the **changes**? If you do a full load with a file of changes, you delete nearly the whole table.
 
 ### Check first, then replace
-Replacing is dangerous. If the file is empty, or was cut off in the middle, you replace a good table with a bad one. So the new list first goes into a waiting place, called a **staging table**. There you check it. Only when all of the checks are right, it replaces the real table.
+A full load is simple, but one bad file can empty a good table. So the new list waits in a **staging table** until you have checked it.
 
-```
-new list  ->  staging table  ->  checks  ->  real table
-                                   |
-                                   stop here if something is wrong
-```
-
-### In one transaction
-`INSERT OVERWRITE` is one single change of the Delta table. Readers see the old list or the new list, but never an empty table. And because it is a version, you can go back.
+![The new list goes into a staging table. If the checks are right, it replaces the real table in one step. If not, the load stops, and the real table keeps the old list](/static/img/l-check.svg)
 === steps
 ## Make the current table
 Do: Click **Open the notebook**, and run the first cell.
@@ -42,6 +34,17 @@ Why: The checks and the replacement are in one cell. If a check fails, the cell 
 Do: Click **Run all**.
 Happens: The same result.
 Why: A full refresh is idempotent by nature: the same list gives the same table.
+=== more
+## Full load or incremental load?
+| | Full load | Incremental load |
+|---|---|---|
+| Take it for | Small tables that arrive complete: cities, currencies, products | Large tables that grow: orders, events |
+| Good | Simple. Removed rows disappear by themselves | Fast, because it reads only what is new |
+| Take care | Slow and expensive for a large table | You need a key, and a rule for removed rows |
+
+Many tables use both: one full load at the start, and then only the changes. The lesson [Bring data in](#/learn/ingest) shows that.
+## Why readers never see an empty table
+`INSERT OVERWRITE` is one single change of the Delta table. Readers see the old list or the new list, but never an empty table. And because it is a version, you can go back.
 === code
 ## assert_true(count(*) >= 3, 'The new list is too short')
 Choose a number that fits your data. If the table normally has 200 countries, 150 is a sign that something is wrong. Many teams compare with the current table: "not less than 90 percent of the rows that we have".
@@ -50,6 +53,17 @@ Choose a number that fits your data. If the table normally has 200 countries, 15
 ## INSERT OVERWRITE
 Replaces all rows, and keeps the table: its columns, its comments, and its permissions. `CREATE OR REPLACE TABLE` could also change the columns. For a table that others use, `INSERT OVERWRITE` is safer, because the columns must fit.
 === try
+## The same in PySpark
+Add a cell to the notebook, and run it:
+```python
+%python
+new = spark.sql("""SELECT city_id, trim(city) AS city, upper(trim(state)) AS state
+                   FROM workspace.shop_demo.city_state_new""")
+assert new.count() >= 3, "The new list is too short"
+new.write.mode("overwrite").saveAsTable("workspace.shop_demo.city_state")
+display(spark.table("workspace.shop_demo.city_state"))
+```
+It is the same full load, with the check as an `assert`.
 ## Send a bad list
 ```sql
 CREATE OR REPLACE TABLE workspace.shop_demo.city_state_new AS
@@ -66,8 +80,8 @@ SELECT * FROM workspace.shop_demo.city_state VERSION AS OF 1;
 ```
 Version 1 is the first list, from the first run. With `RESTORE TABLE ... TO VERSION AS OF 1` you could make it the current one.
 === questions
-## When do you use INSERT OVERWRITE, and when MERGE?
-`INSERT OVERWRITE` when the complete list arrives. `MERGE` when only changes arrive.
+## When do you do a full load, and when an incremental one?
+A full load, with `INSERT OVERWRITE`, when the complete list arrives and it is small. An incremental load, with `MERGE`, when only changes arrive.
 ## Why is there a staging table?
 So that you can check the new data before anybody sees it, and stop without having broken anything.
 ## The new file is empty, and you have no checks. What happens?

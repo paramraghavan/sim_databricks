@@ -39,7 +39,7 @@ Use `PERMISSIVE` with the extra column, and look at it.
 Do: Click **Open the notebook**, and run the first cell.
 Happens: You get the schema `pyspark_lab`, and in it the volume `files`.
 Where: **Catalog**, `workspace`, `pyspark_lab`, `files`.
-Why: Files need a place that Spark can reach. Lesson 1 explains what a volume is.
+Why: Files need a place that Spark can reach. Lesson 4 explains what a volume is.
 ## Write three formats
 Do: Run the next two cells.
 Happens: The six orders are saved as CSV, JSON, and Parquet. The folder has a random name, so you can run the cell again without mixing the results.
@@ -59,7 +59,7 @@ Why: Spark opens only the folder for March. This is called **partition pruning**
 ## Where did a row come from?
 Do: Run the last cell.
 Happens: Each row shows its file.
-Why: You know `_metadata` from lesson 2. It works for every format.
+Why: You know `_metadata` from lesson 5. It works for every format.
 === code
 ## write.mode("overwrite")
 

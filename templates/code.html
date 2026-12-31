@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sim_bricks: access code</title>
+<style>body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1b2530;max-width:26rem;margin:15vh auto;padding:0 1rem}h1{font-size:1.4rem}input,button{font:inherit;padding:.45rem .7rem;border:1px solid #8a97a4;border-radius:6px}button{background:#1f66b5;border-color:#1f66b5;color:#fff}.bad{color:#b3261e}</style>
+</head>
+<body>
+<h1>sim_bricks</h1>
+<p>Write the access code. It is in the terminal of the computer where the simulator runs, at the end of the second address.</p>
+{% if wrong %}<p class="bad" role="alert">This code isn't right.</p>{% endif %}
+<form method="get" action="/"><label for="code">Access code</label><br><input id="code" name="code" autocomplete="off" autocapitalize="off" autofocus required> <button>Open</button></form>
+</body>
+</html>

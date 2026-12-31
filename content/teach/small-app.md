@@ -69,7 +69,7 @@ SELECT * FROM workspace.app_lab.monthly_revenue ORDER BY month;
 ```
 April is there once. The app is idempotent.
 ## What would you add?
-Think of three things that a real project needs, and where they belong: a schedule on the first day of each month, a retry, and a message when it fails. You have used all three in lesson 5. Add them to this job.
+Think of three things that a real project needs, and where they belong: a schedule on the first day of each month, a retry, and a message when it fails. You have used all three in lesson 11. Add them to this job.
 === questions
 ## What is the difference between a parameter and a task value?
 A parameter comes from outside, and all tasks can read it. A task value is sent by one task to a later one.

@@ -1,38 +1,23 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| A list of loaded files, or a date in the path, that you look after | `COPY INTO` keeps the list for you |
+| Raw, clean, and report tables | The same, with fixed names: **Bronze**, **Silver**, **Gold** |
 === idea
-### The problem
-The supplier sends a new file each day, into the same volume. On day 30 there are 30 files. If you load the whole folder each day, you have the first file 30 times. If you load only "today's file", you miss the one that came late last night.
+### Load each file once
+![Day 1 loads the first file. Day 2 skips it, because it is on the list, and loads only the second file](/static/img/l-uc2.svg)
 
-You want this instead: **load every file exactly once, whenever it comes.** This is called an **incremental load**.
+`COPY INTO` keeps a list of the files that it has loaded. So a second run does no harm. The word for this is **idempotent**, and it is the most important habit on this path.
 
-### Somebody has to remember
-To do that, something must remember which files are done. `COPY INTO` does it for you. It keeps a list that belongs to the target table. On each run it compares the folder with the list, loads only what is missing, and adds it to the list.
+### Three layers
+You will hear these names every day. If a rule was wrong, you build Silver and Gold again from Bronze, so Bronze keeps everything.
 
-```
-the volume landing           the list of COPY INTO        what happens
-orders_2026-03-01.csv        orders_2026-03-01.csv        skipped
-orders_2026-03-02.csv        (not in it)                  loaded, and added to the list
-```
-
-So you can run the same statement every hour. If nothing is new, nothing happens. You already know the word for this: the load is **idempotent**.
-
-### Three tools that read files
-
-| Tool | Remembers what it loaded? | Use it for |
+| Layer | One sentence | In this project |
 |---|---|---|
-| `read_files` | No | A first look, or a single load |
-| `COPY INTO` | Yes, with the table | Scheduled loads in SQL, up to some thousands of files |
-| Auto Loader | Yes, in a checkpoint folder | Files that keep arriving, also millions. See the lesson about Auto Loader |
-
-### Why Bronze is all text
-The Bronze table has only `STRING` columns for the data. A text column accepts everything, so a strange value never stops the load. Deciding what is right is the work of the next layer.
-
-### Two columns that aren't in the file
-`source_file` and `loaded_at` say where a row came from, and when. They cost nearly nothing. When somebody asks "why is this number wrong?", they take you to the exact file in seconds.
+| **Bronze** | What arrived, unchanged | `orders_bronze`, this lesson |
+| **Silver** | Clean, one row for each order | `orders_silver`, lesson 6 |
+| **Gold** | The answer to a question | `daily_sales`, lesson 10 |
 === steps
-## Check that the volume is there
-Do: Look at the box **Before you start** at the top of this page.
-Happens: It says that everything is there, or it names what is missing.
-Why: `COPY INTO` reads from a volume. It doesn't make one. The volume `landing` and the first file come from lesson 1.
 ## Load the file
 Do: Click **Open the query**, and then **Run**.
 Happens: `CREATE TABLE` makes the empty Bronze table. `COPY INTO` reads the new file, and adds 5 rows. The last result, `bronze_rows`, is 5.
@@ -45,7 +30,18 @@ Why: The file is on the list. A second run does no harm, so you can put this sta
 ## Look at a row
 Do: Click **Catalog**, open `workspace`, `shop_demo`, `orders_bronze`, and look at the sample data.
 Happens: Each row has the path of its file in `source_file`, and a time in `loaded_at`.
-Why: The second file comes in lesson 5. Then you will see two different files in this column.
+Why: The second file comes in lesson 11. Then you will see two different files in this column.
+=== more
+## Three tools that read files
+| Tool | Remembers what it loaded? | Use it for |
+|---|---|---|
+| `read_files` | No | A first look, or a single load |
+| `COPY INTO` | Yes, with the table | Scheduled loads in SQL, up to some thousands of files |
+| Auto Loader | Yes, in a checkpoint folder | Files that keep arriving, also millions. See the lesson [Incremental load with Auto Loader](#/learn/incremental) |
+## Why Bronze is all text
+The Bronze table has only `STRING` columns for the data. A text column accepts everything, so a strange value never stops the load. Deciding what is right is the work of the next layer.
+## Two columns that aren't in the file
+`source_file` and `loaded_at` say where a row came from, and when. They cost nearly nothing. When somebody asks "why is this number wrong?", they take you to the exact file in seconds.
 === code
 ## COPY INTO ... FROM ( SELECT ... )
 ```

@@ -28,7 +28,7 @@ Happens: First, a list of all tables with a column like `customer`. Then the com
 Why: This is how you learn to know a workspace that somebody else built.
 ## Runs that failed
 Do: Run the next cell.
-Happens: The failed runs of the last day. If you did lesson 5 today, and made the job fail without repairing it, you see it here. Otherwise the list is empty, and that is a good result.
+Happens: The failed runs of the last day. If you did lesson 11 today, and made the job fail without repairing it, you see it here. Otherwise the list is empty, and that is a good result.
 Why: One query for all of the jobs. You don't have to open each one.
 ## The slowest queries
 Do: Run the last cell.

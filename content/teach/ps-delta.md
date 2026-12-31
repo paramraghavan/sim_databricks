@@ -2,7 +2,7 @@
 ### From files to tables
 In the lesson about files you wrote Parquet files. Parquet is good for reading, but it can't update a row, and it can't undo anything. `saveAsTable` makes a **Delta table** instead: the same Parquet files, plus the log. Then you have a name instead of a path, and `UPDATE`, `MERGE`, history, and permissions.
 
-If you haven't done **Change a price, and look at the old one** yet, read its first part. It explains the log.
+If you haven't done [Undo a mistake with Delta](#/learn/delta-versions) yet, read its first part. It explains the log.
 
 ### Two ways to write
 You can use SQL inside Python, with `spark.sql(...)`, or the class `DeltaTable`. Both do the same. SQL is easier to read. The class is better when conditions and columns are put together by code.

@@ -12,13 +12,16 @@
 <header class="top">
   <a class="brand" href="#/learn"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 5h20v4H2zM2 10h9v4H2zM13 10h9v4h-9zM2 15h20v4H2z" fill="currentColor"/></svg>sim_bricks</a>
   <span class="mock">Training mock. Not a Databricks product.</span>
-  <span class="grow"></span>
+  <span class="find"><input id="search" type="search" placeholder="Search the lessons, for example: undo a mistake" aria-label="Search the lessons" autocomplete="off"><div id="found" hidden></div></span>
   <a class="how" href="#/learn/how-it-works">How it works</a>
+  <a class="how" href="/sim-bricks-tutorial.html" target="_blank" rel="noopener" title="Step by step, with pictures and videos. Opens in a new tab">Tutorial</a>
+  <button id="notes-btn" type="button" hidden aria-controls="notes" title="Short notes about this page, and the steps of your lesson">Notes</button>
   <span id="engine" class="engine">Starting Spark</span>
   <span class="as"><a href="#/learn/run-as" title="Who is asking? Click to read what this is for">Run as</a> <select id="user" aria-label="Run as"></select></span>
 </header>
 <nav class="side" id="side" aria-label="Main"></nav>
 <main id="main" tabindex="-1"></main>
+<aside id="notes" class="notes" aria-label="Notes" hidden></aside>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/vendor/codemirror.js"></script>
 <script src="/static/vendor/python.js"></script>

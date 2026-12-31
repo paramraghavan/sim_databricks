@@ -54,7 +54,7 @@ Why: `count("*")` counts rows. `count("amount")` counts only the values that are
 ## The newest row, and a running total
 Do: Run the next cell.
 Happens: Order 101 has two rows, and the one with 135 is kept. Then each customer gets a running total.
-Why: This is the pattern from lesson 3, in Python.
+Why: This is the pattern from lesson 6, in Python.
 ## Duplicates
 Do: Run the last cell.
 Happens: 7 rows before, and 6 after `distinct`.

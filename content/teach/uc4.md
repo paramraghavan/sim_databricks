@@ -1,34 +1,17 @@
-=== idea
-### Why another table?
-Silver has every order. The manager asks one question every morning: **how much did we sell on each day?** You could write this query in each report. But then one report counts cancelled orders, another one doesn't, and people argue about the numbers.
-
-So the answer gets its own small table, in **Gold**. The rule "only paid orders count" is written in one place, and all reports use it.
-
-### The grain of a table
-Before you build a table, say in one sentence what one row means. This is called the **grain**:
-
-| Table | One row is |
+=== known
+| You know | In Databricks |
 |---|---|
-| `orders_bronze` | one line of a file |
-| `orders_silver` | one order |
-| `daily_sales` | one day |
+| A report with its own long query | A small **Gold** table, and a short query on it |
+| Export to Excel, or a separate BI tool | A **dashboard** in Databricks. Power BI and Tableau can connect, too |
+=== idea
+### One question, one small table
+![Silver has one row for each order. Gold has one row for each day, with paid orders only. The dashboard draws one bar for each day](/static/img/l-uc4.svg)
 
-If you can't say it in one sentence, the table isn't clear yet. Most wrong sums come from mixing two grains, such as an order with its many payments.
+If each report has its own query, one counts cancelled orders, another one doesn't, and people argue. So the rule is written once, in **Gold**.
 
-### Rebuild or update?
-Here the Gold table is built again from the beginning each time. This is simple, and always right, because it doesn't depend on what was there before. Do it as long as it is fast enough. For very large tables there are other ways: rebuild only some days, or let a pipeline keep the table up to date.
+What one row means is called the **grain**. If you can't say it in one sentence, the table isn't clear yet.
 
-### What is a dashboard?
-A dashboard is a page with charts. Each chart belongs to a query. In Databricks a dashboard has two states: a **draft**, which you edit, and a **published** version, which other people see. So nobody sees your half-finished work.
-
-A dashboard gets its numbers from a **SQL warehouse**. That is compute for SQL. It starts when somebody opens the dashboard, and stops when nobody needs it.
-
-### The dashboard is slow: what to check
-1. Was the warehouse stopped? The first query waits for it to start.
-2. Do queries wait in a line? Then allow more clusters, and not a larger size.
-3. Is one query slow by itself? Look at how many rows it reads, and how few it returns.
-4. Does it read Silver or Bronze? Build a Gold table for this question.
-5. Does it say `SELECT *`? Choose only the columns that you need.
+You edit the **draft** of a dashboard. Other people see the **published** version. In Databricks, a SQL warehouse does the work.
 === steps
 ## Build the Gold table
 Do: Click **Open the query**, and then **Run**.
@@ -48,6 +31,15 @@ Why: A good title says what is counted, and in which unit. "Sales" alone leaves 
 Do: Click **Publish**.
 Happens: The published version now shows what you see. Later changes stay in the draft until you publish again.
 Why: Readers get a page that doesn't change while they look at it.
+=== more
+## Rebuild or update?
+Here the Gold table is built again from the beginning each time. This is simple, and always right, because it doesn't depend on what was there before. Do it as long as it is fast enough. For very large tables there are other ways: rebuild only some days, or let a pipeline keep the table up to date.
+## The dashboard is slow: what to check
+1. Was the warehouse stopped? The first query waits for it to start.
+2. Do queries wait in a line? Then allow more clusters, and not a larger size.
+3. Is one query slow by itself? Look at how many rows it reads, and how few it returns.
+4. Does it read Silver or Bronze? Build a Gold table for this question.
+5. Does it say `SELECT *`? Choose only the columns that you need.
 === code
 ## WHERE status = 'paid'
 This is the business rule. It works only because Silver made `PAID` and `paid` the same. Try to imagine the same query on Bronze: it would find one order less, and no error would tell you.
@@ -61,7 +53,7 @@ Builds the table again, in one step. A reader sees either the old table or the n
 SELECT (SELECT sum(amount)  FROM workspace.shop_demo.orders_silver WHERE status = 'paid') AS silver,
        (SELECT sum(revenue) FROM workspace.shop_demo.daily_sales) AS gold;
 ```
-Both must be the same. This is called a **reconciliation**. Lesson 5 puts this check into the daily job.
+Both must be the same. This is called a **reconciliation**. Lesson 11 puts this check into the daily job.
 ## What if everything counts?
 ```sql
 SELECT order_date, status, count(*) AS orders, sum(amount) AS amount

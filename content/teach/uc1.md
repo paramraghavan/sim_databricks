@@ -1,62 +1,19 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| `spark.read.csv("s3://...")` | The same, with a path that begins with `/Volumes/`. Or `read_files` in SQL |
+| Copy the file to the server | Upload it on the page **Ingest data** |
 === idea
-### Where does a file go?
-Somebody sends you a CSV file. A query can't read it on your laptop, because the query runs on the computers of Databricks. So the file must first go to a place that those computers can reach. That place is a **volume**.
+### A file needs a place that Databricks can reach
+![A file on your laptop is uploaded into a volume. A query reads it there, and saves it as a table](/static/img/l-uc1.svg)
 
-### The boxes of Unity Catalog
-Unity Catalog is the part of Databricks that knows every table and file, and who may use it. It has three levels:
-
-```
-workspace                      catalog: the largest box, such as a department
-  shop_demo                    schema: a box for one project
-    landing                    volume: holds FILES
-      orders_2026-03-01.csv
-    first_look                 table: holds ROWS and COLUMNS
-```
-
-You have to make them from the outside to the inside. A volume needs a schema, and a schema needs a catalog. That is why the first query has two lines. The catalog `workspace` is already there.
-
-### Two things are called "workspace"
-The page **Workspace** in the menu holds your **notebooks**. The **catalog** `workspace` holds your **data**, and you find it on the page **Catalog**. They have the same name, and nothing else in common. So the volume `/Volumes/workspace/shop_demo/landing` is here:
-
-```
-click Catalog  ->  workspace  ->  shop_demo  ->  landing
-```
-
-### Volume or table?
-
-| | Volume | Table |
-|---|---|---|
-| Holds | Files of any kind: CSV, JSON, PDF, pictures | Rows and columns |
-| You use it by | A path: `/Volumes/workspace/shop_demo/landing/` | A name: `workspace.shop_demo.first_look` |
-| History and undo | No | Yes, because it is a Delta table |
-| Good for | Files that arrive or leave | Everything that you want to query |
-
-The path always has the same form: `/Volumes/` + catalog + schema + volume + the file. SQL, PySpark, and plain Python all use this path.
-
-### Two kinds of volumes
-
-| Kind | Who looks after the storage | After `DROP VOLUME` |
-|---|---|---|
-| **Managed** | Databricks. You only give a name | The files are removed too, after some days |
-| **External** | You. It points to a folder in your own cloud storage | The files stay where they are |
-
-Not sure? Take a managed volume. It is what `CREATE VOLUME` makes when you don't give a `LOCATION`. Take an external volume when other programs already write into that folder. This lab has managed volumes only.
-
-### Who may use it?
-A volume has permissions, just like a table. `READ VOLUME` lets somebody read the files, and `WRITE VOLUME` lets them add and delete files. They also need `USE CATALOG` and `USE SCHEMA` for the boxes around it.
-
-### What is a landing folder?
-A volume for files that have just arrived is often called `landing`. The files wait there until a load puts them into a table. Don't change files in it. If a value is wrong, correct it in a later table, so that you can always see what was sent.
+A volume for files that have just arrived is often called `landing`. Don't change files in it. If a value is wrong, correct it in a later table, so that you can always see what was sent.
 === steps
 ## Make the schema and the volume
 Do: Click **Open the query**. The first one, `uc1_a_make_a_place`, is open. Click **Run**.
-Happens: You get the schema `shop_demo`, and in it the empty volume `landing`. In real Databricks, a folder in cloud storage now belongs to this volume. Here it is a folder in `data/volumes`.
-Where: Click **Catalog** in the menu, and open `workspace`, then `shop_demo`, then `landing`. Not on the page **Workspace**: that page has only notebooks. The catalog only has the same name.
-Why: Every later lesson of this project uses these two. Without them, the next lesson stops with the error that the volume doesn't exist.
-## Look at the empty volume
-Do: Click **Catalog**. Open `workspace`, then `shop_demo`, then `landing`.
-Happens: The page of the volume shows its path, its real folder on your computer, and that it has no files.
-Why: Get used to checking in the catalog. "Is it there? Is it in the right box?" are the first questions when a query can't find something.
+Happens: You get the schema `shop_demo`, and in it the empty volume `landing`.
+Where: **Catalog**, `workspace`, `shop_demo`, `landing`. The page shows its path, and that it has no files.
+Why: You make the boxes from the outside to the inside: first the schema, and then the volume in it. All later lessons of the project use them.
 ## Upload the file
 Do: Click **Download** under Practice files. Then click **Open Ingest data**, choose `workspace.shop_demo.landing`, and drop the file on the page. Or click **Put it there for me**.
 Happens: The file is copied into the volume. Its path is `/Volumes/workspace/shop_demo/landing/orders_2026-03-01.csv`.
@@ -70,7 +27,17 @@ Why: Always look before you save. A header in the wrong place, or a wrong separa
 ## Find the problems
 Do: Read the 5 rows slowly, and write down everything that looks wrong.
 Happens: `paid` and `PAID` count as different values. Order 4 is there twice. Order 3 has the amount `abc`. The name ` Ben ` has spaces around it.
-Why: This is normal for real data. Lessons 2 and 3 load the same file properly, and clean it.
+Why: This is normal for real data. Lessons 5 and 6 load the same file properly, and clean it.
+=== more
+## Two kinds of volumes
+| Kind | Who looks after the storage | After `DROP VOLUME` |
+|---|---|---|
+| **Managed** | Databricks. You only give a name | The files are removed too, after some days |
+| **External** | You. It points to a folder in your own cloud storage | The files stay where they are |
+
+Not sure? Take a managed volume. It is what `CREATE VOLUME` makes when you don't give a `LOCATION`. Take an external volume when other programs already write into that folder. This lab has managed volumes only.
+## Who may use it?
+A volume has permissions, just like a table. `READ VOLUME` lets somebody read the files, and `WRITE VOLUME` lets them add and delete files. They also need `USE CATALOG` and `USE SCHEMA` for the boxes around it.
 === code
 ## CREATE VOLUME IF NOT EXISTS
 ```
@@ -89,7 +56,7 @@ FROM read_files('/Volumes/workspace/shop_demo/landing/',
 
 It also guesses the type of each column. The amount becomes text here, because one value is `abc`.
 
-It remembers nothing. If you run it tomorrow, it reads every file again. That is fine for a first look, and wrong for a daily load. Lesson 2 has the answer.
+It remembers nothing. If you run it tomorrow, it reads every file again. That is fine for a first look, and wrong for a daily load. Lesson 5 has the answer.
 ## CREATE OR REPLACE TABLE ... AS SELECT
 Saves the result of the query as a Delta table. From then on, the table and the file are independent: delete the file, and the table still has its rows.
 === try

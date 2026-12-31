@@ -1,42 +1,20 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| Read all, remove duplicates, overwrite all | `MERGE INTO`: change only the rows that are new or different |
+| `row_number()`, `cast`, `trim` | Exactly the same |
 === idea
-### What Silver promises
-Bronze has everything, right or wrong. Silver makes a promise to its readers: **one row for each order, with the right types, and with the newest values.** Whoever reads it doesn't have to clean anything.
+### From five rows to three clean ones
+![Five rows in Bronze become three clean rows in Silver. One row was a copy, and one had an amount that is not a number](/static/img/l-uc3.svg)
 
-To get there, four things must happen:
+Silver makes a promise: one row for each order, with the right types, and with the newest values. Whoever reads it doesn't have to clean anything.
 
-| Problem in Bronze | What we do |
-|---|---|
-| Everything is text | Change it to the right type: `INT`, `DATE`, `DECIMAL` |
-| `PAID`, ` Ben ` | Small letters, and no spaces around the text |
-| Order 4 is there twice | Keep only the newest row for each order |
-| The amount `abc` | Leave the row out, and list it for the people who sent it |
+### MERGE: update it, or add it
+Tomorrow's file has new orders, and corrections of old ones. Plain Parquet tables can't change single rows. Delta tables can, with `MERGE`:
 
-### Insert or update?
-On the first day, every order is new. On the second day, some orders are new, and some are corrections of old ones. A simple `INSERT` would add the correction as a second row. What you need is: **if the order is there, update it. If not, insert it.** People call this an **upsert**. In SQL it is the command `MERGE`.
+![MERGE compares each row by its key. If the order is there and the row is newer, it is updated. If the order is not there, it is added. If the row is older, nothing happens](/static/img/l-merge.svg)
 
-### What makes a row unique?
-Before you write a `MERGE`, you need two answers:
-
-- **The key:** which column says that two rows are about the same thing? Here it is `order_id`.
-- **The order:** which column says which row is newer? Here it is `updated_at`.
-
-If you can't answer both, ask the people who own the data. Don't guess.
-
-### Late data
-Files don't always arrive in the right order. An old correction can come after a newer one. So the `MERGE` only updates when the incoming row is really newer: `s.updated_at > t.updated_at`. Without this check, old values could replace new ones, and nobody would notice.
-
-### Which way to change a table?
-
-| What you have | Use |
-|---|---|
-| Only new rows, never corrected | `INSERT INTO` |
-| The full list, and it is small | `INSERT OVERWRITE` |
-| One complete day or month again | `INSERT INTO ... REPLACE WHERE` |
-| New and changed rows, mixed | `MERGE INTO` |
-| Changes, and the old values matter | `MERGE` or `AUTO CDC`, with history |
-| A rule for rows that are there | `UPDATE` or `DELETE` |
-
-Not sure? In a notebook or a job, take `MERGE` on the key.
+You need two answers before you write one: the **key** (what makes two rows the same thing), and the **order** (which row is newer).
 === steps
 ## Run the query
 Do: Click **Open the query**, and then **Run**.
@@ -55,6 +33,18 @@ Why: Send such a list to the people who own the data. They can repair the source
 Do: Click **Run** once more.
 Happens: Nothing changes. Silver still has 3 orders.
 Why: No row in Bronze is newer than the row in Silver, so the `MERGE` has nothing to do.
+=== more
+## Which way to change a table?
+| What you have | Use |
+|---|---|
+| Only new rows, never corrected | `INSERT INTO` |
+| The full list, and it is small | `INSERT OVERWRITE`, a full load: [lesson 7](#/learn/uc7) |
+| One complete day or month again | `INSERT INTO ... REPLACE WHERE` |
+| New and changed rows, mixed | `MERGE INTO` |
+| Changes, and the old values matter | `MERGE` or `AUTO CDC`, with history: [lesson 8](#/learn/uc8) |
+| A rule for rows that are there | `UPDATE` or `DELETE` |
+
+Not sure? In a notebook or a job, take `MERGE` on the key.
 === code
 ## The inner SELECT: clean first
 `trim(customer)` removes the spaces at both ends. `lower(trim(status))` makes `PAID` and `paid` the same. `CAST(order_date AS DATE)` changes text to a date. `try_cast(amount AS DECIMAL(10,2))` changes text to a number, and gives `NULL` when it can't.

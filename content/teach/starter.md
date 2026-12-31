@@ -23,7 +23,7 @@ The notebook puts the SQL text together from your settings, with Python **f-stri
 Do: Under **Practice files**, click **Put it there for me** at both files.
 Happens: Both order files are in the volume `landing`. If the volume wasn't there, the button made it.
 Where: **Catalog**, `workspace`, `shop_demo`, `landing`.
-Why: The notebook reads the whole folder. If you did lessons 1 and 5, both files are already there, and the button only replaces them with the same content.
+Why: The notebook reads the whole folder. If you did lessons 4 and 11, both files are already there, and the button only replaces them with the same content.
 ## Run all
 Do: Click **Open the notebook**, and then **Run all**.
 Happens: The last line says: Bronze 7 rows, Silver 4, bad 1.

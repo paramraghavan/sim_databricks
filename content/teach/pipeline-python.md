@@ -1,6 +1,6 @@
 === idea
 ### The same idea, in Python
-Lesson 6 described a pipeline in SQL. You can do the same in Python. Each table is a **function** that returns a DataFrame, and a line that begins with `@` above it says what kind of table it is. Such a line is called a **decorator**.
+Lesson 12 described a pipeline in SQL. You can do the same in Python. Each table is a **function** that returns a DataFrame, and a line that begins with `@` above it says what kind of table it is. Such a line is called a **decorator**.
 
 ```
 @dp.table
@@ -14,7 +14,7 @@ You never call these functions yourself. The pipeline reads all of them, looks a
 Take SQL when it is enough. It is shorter, and more people can read it. Take Python when you need something that SQL doesn't have: a loop that makes ten similar tables, a function that you want to test, or a Python library.
 
 ### What is new here: deletes
-In lesson 6, a row could be new or changed. In this lesson the source sends **events** with an operation: `INSERT`, `UPDATE`, or `DELETE`. This is **change data capture** (CDC). Many tools that copy a database send their changes in this form. A delete arrives as a normal line in the file, with the key and nearly nothing else.
+In lesson 12, a row could be new or changed. In this lesson the source sends **events** with an operation: `INSERT`, `UPDATE`, or `DELETE`. This is **change data capture** (CDC). Many tools that copy a database send their changes in this form. A delete arrives as a normal line in the file, with the key and nearly nothing else.
 
 So the pipeline must know two things more:
 
@@ -72,4 +72,4 @@ The pipeline. You only define it. It decides when each function runs.
 ## Why does the rule allow deletes without an amount?
 A delete event has only the key. If the rule dropped it, the order would never be deleted.
 ## How do you get a table that keeps old values?
-Set `stored_as_scd_type="2"`. Lesson 8 explains what you get.
+Set `stored_as_scd_type="2"`. The lesson [Keep history with SCD1 or SCD2](#/learn/uc8) explains what you get.

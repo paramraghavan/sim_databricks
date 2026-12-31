@@ -2,10 +2,13 @@
 import json
 import os
 import re
+import secrets
+import socket
 import threading
 import time
+from ipaddress import ip_address
 
-from flask import Flask, abort, jsonify, render_template, request, send_file
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, send_from_directory
 
 from lab import engine as E
 from lab import jobs as J
@@ -17,20 +20,54 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024       # small files only
 app.json.sort_keys = False
 PORT = int(os.environ.get("PORT", "8050"))
+HOST = os.environ.get("LAB_HOST", "0.0.0.0")             # 0.0.0.0: also other computers on the network. 127.0.0.1: only this one
 LESSONS = json.loads((store.ROOT / "content" / "lessons.json").read_text("utf8"))
 kernels, sql_sessions = {}, {}
 boot = {"error": None}
 
 
-# This app runs any code it is given, so it only answers its own page on this computer.
+def access_code():
+    """Other computers need this code once. It stays the same after a restart. Delete the file to get a new one."""
+    f = store.DATA_DIR / "state" / "access_code.txt"
+    if not f.exists() or not f.read_text().strip():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10)))
+        f.chmod(0o600)
+    return f.read_text().strip()
+
+
+CODE = access_code()
+NAMES = {"localhost"} | {n for h in [socket.gethostname().lower()] for n in (h, h.split(".")[0], h.split(".")[0] + ".local")}
+
+
+def is_ip(text):
+    try:
+        return bool(ip_address(text))
+    except ValueError:
+        return False
+
+
+def same(code):
+    return secrets.compare_digest((code or "").strip().lower().encode(), CODE.encode())
+
+
+# This app runs any code it is given. So it answers only its own page, and another computer must know the access code.
 @app.before_request
-def only_this_computer():
-    host = request.host.rsplit(":", 1)[0]
-    if host not in ("localhost", "127.0.0.1"):
+def who_may_connect():
+    host = request.host.rsplit(":", 1)[0].lower()
+    if host not in NAMES and not is_ip(host):              # a foreign name that points to this computer
         abort(403)
     origin = request.headers.get("Origin")
-    if origin and origin not in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+    if origin and origin != f"http://{request.host}":
         abort(403)
+    if not ip_address(request.remote_addr).is_loopback and not same(request.cookies.get("lab_code")):
+        if request.method == "GET" and same(request.args.get("code")):
+            r = redirect(request.path)
+            r.set_cookie("lab_code", CODE, max_age=90 * 24 * 3600, httponly=True, samesite="Lax")
+            return r
+        if request.path.startswith("/api/") or request.method != "GET":
+            return jsonify(error="This computer needs the access code. Load the page again."), 401
+        return render_template("code.html", wrong="code" in request.args), 401
     if request.method != "GET" and request.headers.get("X-Lab") != "1":
         abort(403)
     if request.path.startswith("/api/") and request.path != "/api/status" and not E.is_ready():
@@ -569,12 +606,12 @@ def teach(lid):
     f = store.ROOT / "content" / "teach" / f"{lid}.md"
     if not f.exists():
         return None
-    out = {"idea": "", "steps": [], "code": [], "try": [], "questions": []}
+    out = {"known": "", "idea": "", "steps": [], "more": [], "code": [], "try": [], "questions": []}
     for part in re.split(r"(?m)^=== ", f.read_text("utf8"))[1:]:
         name, body = part.split("\n", 1)
         name = name.strip()
-        if name == "idea":
-            out["idea"] = body.strip()
+        if name in ("known", "idea"):
+            out[name] = body.strip()
             continue
         for item in re.split(r"(?m)^## ", body)[1:]:
             title, text = item.split("\n", 1)
@@ -590,6 +627,19 @@ def teach(lid):
 def lesson_text(lid):
     lesson(lid)
     return jsonify(teach(lid))
+
+
+@app.get("/api/notes")
+def notes():
+    """What the panel on the right says about each page: content/notes.md, one === part for each page."""
+    parts = re.split(r"(?m)^=== ", (store.ROOT / "content" / "notes.md").read_text("utf8"))[1:]
+    return jsonify({p.split("\n", 1)[0].strip(): p.split("\n", 1)[1].strip() for p in parts})
+
+
+@app.get("/api/search")
+def search_lessons():
+    from lab import search
+    return jsonify(search.find(request.args.get("q", "")))
 
 
 @app.get("/api/lessons")
@@ -702,10 +752,38 @@ def clean_up():
                 c["state"] = None
 
 
+@app.get("/tutorial")
+def tutorial():
+    return redirect("/sim-bricks-tutorial.html")
+
+
+@app.get("/sim-bricks-tutorial.html")
+def tutorial_page():
+    return send_from_directory(store.ROOT, "sim-bricks-tutorial.html")
+
+
+@app.get("/sim-bricks-tutorial/<path:name>")
+def tutorial_file(name):                                   # pictures and videos
+    return send_from_directory(store.ROOT / "sim-bricks-tutorial", name)
+
+
+def addresses():
+    out = f"  On this computer:       http://localhost:{PORT}\n"
+    if HOST in ("127.0.0.1", "localhost"):
+        return out
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))               # sends nothing. It only asks which address would be used
+            ip = s.getsockname()[0]
+    except OSError:
+        ip = socket.gethostname()
+    return out + f"  From another computer:  http://{ip}:{PORT}/?code={CODE}\n  Give this link only to people you trust: they can run code on this computer.\n"
+
+
 def start_spark():
     try:
         E.spark()
-        print(f"\n  Ready. Open http://localhost:{PORT}\n", flush=True)
+        print(f"\n  Ready.\n{addresses()}", flush=True)
     except Exception as e:
         boot["error"] = f"Spark didn't start: {E.clean_error(e)}\nCheck that Java 17 or 21 is installed, and look at the terminal."
         print(boot["error"], flush=True)
@@ -715,5 +793,5 @@ if __name__ == "__main__":
     clean_up()
     threading.Thread(target=start_spark, daemon=True).start()
     threading.Thread(target=J.scheduler, daemon=True).start()
-    print(f"\n  sim_bricks: http://localhost:{PORT}\n  Spark needs about 15 seconds to start. Press Ctrl+C to stop.\n", flush=True)
-    app.run(host="127.0.0.1", port=PORT, threaded=True)
+    print(f"\n  sim_bricks\n{addresses()}  Spark needs about 15 seconds to start. Press Ctrl+C to stop.\n", flush=True)
+    app.run(host=HOST, port=PORT, threaded=True)

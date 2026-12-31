@@ -1,48 +1,26 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| A DAG in Airflow, or a line in cron | A **job**, with tasks and a schedule |
+| Run the failed task again | **Repair run**: only the failed tasks, and those after them |
+| Read the log on the server | Open the run. Each cell is there, with its result and its error |
 === idea
-### From clicking to a job
-Until now you started every step yourself. A **job** does it for you: at a fixed time, in the right order, and it tells you when something goes wrong. In Databricks this is called Lakeflow Jobs.
+### Four steps, every morning
+![At six o'clock a job starts four steps: load, clean, build Gold, and check. If the check is right, people see the new number. If not, the job stops and sends a message. You repair the cause, and run only the failed part](/static/img/l-uc5.svg)
 
-### The words
+The **check** is easy to forget. A job can end without an error, and the number can still be wrong, for example because the file was empty.
 
 | Word | Meaning |
 |---|---|
-| **Job** | The whole thing, with a name, a schedule, and people to tell |
-| **Task** | One step of it, such as one notebook |
-| **Dependency** | "Start this task only after that one" |
-| **Run** | One execution of the job. Every run is kept, with its results |
-| **Trigger** | What starts it: a time, a new file, or you |
-| **Repair run** | Do only the failed tasks again, and those that come after them |
+| **Job** | The whole thing: name, schedule, and people to tell |
+| **Task** | One step, such as one notebook |
+| **Run** | One execution. Every run is kept |
 
-Tasks with dependencies form a graph without circles. People call it a **DAG**.
-
-### A good daily load has four parts
-
-```
-load new files  ->  clean them  ->  build Gold  ->  CHECK the result
-```
-
-The last part is easy to forget. A job can end without an error, and the numbers can still be wrong. For example: the supplier sent an empty file. So the last cell asks questions, and stops the job if the answer is wrong. It is better to have no report than a wrong one that everybody trusts.
-
-### Plan for failure
-Jobs fail: a file is late, a folder was renamed, the network has a problem. Three habits help:
-
-- **Every step can run twice.** `COPY INTO` skips old files, `MERGE` doesn't add an order again, and Gold is rebuilt. So the answer to most failures is: run it again.
-- **Retries** help against problems that go away, such as a network error. They don't help against a wrong path.
-- **Notify somebody.** Nobody looks at a job that fails quietly.
-
-### When should the job start?
-
-| Start | Use it when |
-|---|---|
-| On a schedule | People expect the result at a fixed time. The usual choice |
-| When a file arrives | Nobody can say when the file comes |
-| When a table changes | Another team fills the table first |
-| Continuously | The data must be fresh all day |
-| By hand | You test, or repair something |
+All steps can run twice without harm. So the answer to most failures is: correct the cause, and run it again.
 === steps
 ## Run the notebook by hand
 Do: Click **Open the notebook**, and then **Run all**.
-Happens: Every cell gets a green tick, and nothing changes. The numbers are the same as in lessons 2 to 4.
+Happens: Every cell gets a green tick, and nothing changes. The numbers are the same as in lessons 5, 6, and 10.
 Where: The notebook `daily_load` is on the page **Workspace**. A notebook is code, so it isn't in the catalog.
 Why: First make sure that the code works. Then automate it. A second run without new files is also the test that the load is idempotent.
 ## Make the job
@@ -67,13 +45,28 @@ Why: The cells after a failure must not run. They would build a report from old 
 Do: Change the folder back. In the failed run, click **Repair run**.
 Happens: The failed task runs again, and the run turns green.
 Why: In a job with ten tasks, the seven that worked aren't repeated. That saves time and money.
+=== more
+## Plan for failure
+Jobs fail: a file is late, a folder was renamed, the network has a problem. Three habits help:
+
+- **Every step can run twice.** `COPY INTO` skips old files, `MERGE` doesn't add an order again, and Gold is rebuilt. So the answer to most failures is: run it again.
+- **Retries** help against problems that go away, such as a network error. They don't help against a wrong path.
+- **Notify somebody.** Nobody looks at a job that fails quietly.
+## When should the job start?
+| Start | Use it when |
+|---|---|
+| On a schedule | People expect the result at a fixed time. The usual choice |
+| When a file arrives | Nobody can say when the file comes |
+| When a table changes | Another team fills the table first |
+| Continuously | The data must be fresh all day |
+| By hand | You test, or repair something |
 === code
 ## The notebook has nothing new
-The first three cells are the queries of lessons 2, 3, and 4, one after another. That is the idea: you build and test each step alone, and then put them together.
+The first three cells are the queries of lessons 5, 6, and 10, one after another. That is the idea: you build and test each step alone, and then put them together.
 ## assert_true(count(*) > 0, 'Silver has no orders')
 `assert_true` does nothing when the condition is true. When it is false, it stops with your message, and the task fails. Write a message that helps the person who reads it at 6 in the morning.
 ## The second assert_true
-It compares the sum of the paid orders in Silver with the sum in Gold. This is the reconciliation from lesson 4. If somebody changes a filter in only one place, this check finds it.
+It compares the sum of the paid orders in Silver with the sum in Gold. This is the reconciliation from lesson 10. If somebody changes a filter in only one place, this check finds it.
 === try
 ## What did the second file change?
 ```sql

@@ -26,7 +26,7 @@ Gold tables for reports often have this form: one **fact table** in the middle w
 Do: Click **Open the notebook**. Run the first code cell with Shift+Enter.
 Happens: You get a new catalog, `shop`, with the schemas `bronze`, `silver`, and `gold`. They are empty.
 Where: **Catalog**, and then `shop`. It is a catalog of its own, next to `workspace`.
-Why: With one schema for each layer you can give different people access to each one. Lesson 9 does that.
+Why: With one schema for each layer you can give different people access to each one. Lesson 13 shows how to give such rights.
 ## Step 2: Bronze
 Do: Run the next code cell.
 Happens: Four orders arrive, and are saved as they came: with spaces around the name, with `PAID` and `paid`, and with the amount `abc`.

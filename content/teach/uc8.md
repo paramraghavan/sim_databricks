@@ -1,33 +1,20 @@
+=== known
+| You know | In Databricks |
+|---|---|
+| `MERGE` or an upsert: the new value replaces the old one | The same. This is called **SCD1** |
+| A history table with a start date and an end date | The same, with one `MERGE`. This is called **SCD2** |
 === idea
-### The question
-Ana lived in Austin, and moved to Denver on March 10. In February she bought something for 100 dollars, and in April for 50. **How much did Austin sell?**
+### Ana moves. Which city gets her old sales?
+![Ana lives in Austin until March 10, and then in Denver. She buys for 100 dollars in February, and for 50 in April. SCD1 has one row for Ana, Denver, and the report says Denver 150. SCD2 has two rows with dates, and the report says Austin 100 and Denver 50](/static/img/l-uc8.svg)
 
-There are two honest answers:
+Both answers are right, for different questions. But you can give the second one only if you kept the old city.
 
-- "Ana lives in Denver, so all 150 belong to Denver."
-- "In February she lived in Austin. So Austin has 100, and Denver has 50."
+**SCD** means slowly changing dimension: a table about people or things that change now and then. **SCD1** replaces the old value. **SCD2** keeps it, with its dates.
 
-Which one is right depends on the question. But you can give the second answer only if you kept the old city.
+### SCD2 needs two rows from one change
+![The update says that Ana lives in Denver now. One copy with the key 1 finds the Austin row, and ends it. A second copy with the key NULL finds nothing, so it is added as the new Denver row](/static/img/l-scd-merge.svg)
 
-### Slowly changing dimensions
-Customers, products, and employees are **dimensions**: the who and the what in a report. They change now and then. How you store such a change has a name, **SCD**, for slowly changing dimension:
-
-| Type | What happens to the old value | Rows for Ana | Use it when |
-|---|---|---|---|
-| **SCD1** | It is replaced | 1 | Only today matters, or the old value was a mistake |
-| **SCD2** | It is kept, with its dates | 2 | Somebody asks what was true on a day in the past |
-
-### What an SCD2 table looks like
-
-| customer_id | city | valid_from | valid_to | is_current |
-|---|---|---|---|---|
-| 1 | Austin | 2026-01-01 | 2026-03-10 | false |
-| 1 | Denver | 2026-03-10 | NULL | true |
-
-The first row says: from January 1, and **before** March 10, it was Austin. The second row has no end yet. The end of one row is the beginning of the next, so there is no gap, and no day belongs to both.
-
-### Can't time travel do this?
-Delta keeps old versions of a table, but only for some days, until the old files are cleaned up. And a version is about when **you loaded** the row, not about when Ana moved. SCD2 is part of your data, and stays as long as you want.
+`MERGE` does only one thing with each row that arrives. So a changed customer goes in twice.
 === steps
 ## Make the tables
 Do: Click **Open the notebook**, and run the first cell.
@@ -37,7 +24,7 @@ Why: In the news, Ana moved, Ben is the same, and Cy is new. These are the three
 ## SCD1
 Do: Run the next cell.
 Happens: Three rows. Ana lives in Denver. Austin is gone.
-Why: It is the `MERGE` that you know from lesson 3.
+Why: It is the `MERGE` that you know from lesson 6.
 ## SCD2
 Do: Run the next cell.
 Happens: Four rows. Ana has two: Austin, which ended on March 10, and Denver, which is current. Ben still has one row.
@@ -50,9 +37,24 @@ Why: Both are right. The first one asks where the customers live now. The second
 Do: Run the last cell.
 Happens: No rows.
 Why: Each customer must have exactly one current row. If somebody has two, every join counts their sales twice.
+=== more
+## SCD1 or SCD2, side by side
+| Type | What happens to the old value | Rows for Ana | Use it when |
+|---|---|---|---|
+| **SCD1** | It is replaced | 1 | Only today matters, or the old value was a mistake |
+| **SCD2** | It is kept, with its dates | 2 | Somebody asks what was true on a day in the past |
+## What an SCD2 table looks like
+| customer_id | city | valid_from | valid_to | is_current |
+|---|---|---|---|---|
+| 1 | Austin | 2026-01-01 | 2026-03-10 | false |
+| 1 | Denver | 2026-03-10 | NULL | true |
+
+The first row says: from January 1, and **before** March 10, it was Austin. The second row has no end yet. The end of one row is the beginning of the next, so there is no gap, and no day belongs to both.
+## Can't time travel do this?
+Delta keeps old versions of a table, but only for some days, until the old files are cleaned up. And a version is about when **you loaded** the row, not about when Ana moved. SCD2 is part of your data, and stays as long as you want.
 === code
 ## The UNION ALL in the SCD2 MERGE
-This is the trick, step by step:
+This is the second picture, as code:
 
 1. The first part has every update once, with `merge_key` = the customer's id. For Ana, it finds her current row, and ends it. For Cy, it finds nothing, and adds him.
 2. The second part has only the people who changed, with `merge_key` = `NULL`. `NULL` is never equal to anything. So this copy never matches, and is inserted as the new row.
