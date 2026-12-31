@@ -42,6 +42,7 @@ That is all you need at first. When you want more:
 | Use another port | `PORT=8060 ./run.sh` |
 | Open it from another computer | Both must be on the same network. Open the second address that the terminal shows. Give it only to people you trust: they can run code on your computer. See [Your network](IMPLEMENTATION.md#your-network) |
 | Know what is real, and what is only rebuilt | See [Real or rebuilt](IMPLEMENTATION.md#real-or-rebuilt) |
+| Change the samples, the lessons, the notes, or the look | See [customize_sim_bricks.md](customize_sim_bricks.md) |
 | Understand or change the code | Read [IMPLEMENTATION.md](IMPLEMENTATION.md) |
 
 Don't put it on a server, and don't open its port to the internet. It runs any code that you type.

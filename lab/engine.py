@@ -391,7 +391,8 @@ def _schema_names(toks, c, refs):
 
 def _check(first, refs, c):
     for r in refs:
-        if r.full.split(".")[0] in ("samples", "system") and not r.is_read and first in \
+        changed = not r.is_read or (first == "DELETE" and r is refs[0])      # DELETE FROM x: x is changed, too
+        if r.full.split(".")[0] in ("samples", "system") and changed and first in \
                 ("CREATE", "INSERT", "UPDATE", "DELETE", "MERGE", "DROP", "ALTER", "TRUNCATE", "OPTIMIZE", "RESTORE"):
             raise LabError(f"[PERMISSION_DENIED] The catalog {r.full.split('.')[0]} is read-only.")
         if c.user == OWNER:

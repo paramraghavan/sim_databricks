@@ -147,6 +147,8 @@ You can rename or move the project folder. Stop the simulator, move it, and star
 
 ## How to change it
 
+[customize_sim_bricks.md](customize_sim_bricks.md) shows the usual changes step by step: samples, practice files, texts, a new lesson, and people. This table is for the code.
+
 | You want to | Do this |
 |---|---|
 | Add a lesson | Add an entry to `content/lessons.json`. Copy a small one, such as `uc2`. Put its text into `content/teach/<id>.md`, with the parts `=== idea`, `=== steps`, `=== code`, `=== try`, and `=== questions`. A lesson of the main path also has `=== known` (what the reader knows, and what is new) and `=== more` (background that stays closed). Keep its idea short, below 300 words. Each step starts with `## ` and has the lines `Do:`, `Happens:`, `Where:` (if it creates something), and `Why:`. `needs` names what an earlier lesson must have made; the page shows it in the box "Before you start". A check is a SQL query and the rows that it must return |

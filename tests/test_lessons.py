@@ -225,6 +225,8 @@ def texts():
 
 
 def more():
+    for q in ("DELETE FROM samples.nyctaxi.trips", "UPDATE samples.nyctaxi.trips SET fare_amount = 0", "DROP TABLE samples.nyctaxi.trips", "INSERT INTO samples.tpch.orders SELECT * FROM samples.tpch.orders"):
+        ok(f"read-only: {q[:30]}", "read-only" in (api("sql", {"sql": q})["error"] or ""))
     for x in ("places", "care"):
         query(api(f"lessons/{x}/open", {})["queries"][0])
         check(x)
